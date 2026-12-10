@@ -1,0 +1,22 @@
+# Secretos y credenciales locales
+.env
+.env.*
+!.env.example
+
+# Perfil personal del usuario (se inicializan desde *.example.*)
+context/medios_pago.json
+context/preferencias.md
+context/lista_actual.md
+
+# Historial, snapshots, perfil de consumo y cachés locales
+logs/*.json
+logs/*.jsonl
+!logs/*.example.jsonl
+
+# Entorno y sistema operativo
+node_modules/
+.browser_profile/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

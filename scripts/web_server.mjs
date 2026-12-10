@@ -1,0 +1,409 @@
+#!/usr/bin/env node
+/**
+ * Servidor Web local (Node.js v20+, 0 dependencias externas) para visualizar
+ * comparativas multi-supermercado, descuentos por producto, promos de tarjetas
+ * de fidelidad/bancarias y confirmar la lista con redirección al carrito armado.
+ */
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  ALL_STORES,
+  BASE_DIR,
+  CART_REDIRECT_SUPPORT,
+  CONFIRMED_CART_PATH,
+  LATEST_COMP_PATH,
+  LISTA_ACTUAL_PATH,
+  STORE_NAMES,
+  buildVtexCartBatches,
+  buildVtexCartUrl,
+  compareShoppingList,
+  ensureBootstrapContext,
+  loadCatalog,
+  loadMediosPago,
+} from "./super_cli.mjs";
+import { atomicWriteJson } from "./utils/atomic_writer.mjs";
+import { COTO_CART_URL, hasCotoCredentials, syncCotoCart } from "./coto_cart.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const WEB_DIR = path.join(BASE_DIR, "web");
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+};
+
+function readJsonSafe(filePath, fallback = null) {
+  if (!fs.existsSync(filePath)) return fallback;
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+function readListaActualLines() {
+  if (!fs.existsSync(LISTA_ACTUAL_PATH)) return [];
+  const lines = fs.readFileSync(LISTA_ACTUAL_PATH, "utf8").split(/\r?\n/);
+  const items = [];
+  for (const line of lines) {
+    const s = line.trim();
+    if (!s || s.startsWith("#") || s.startsWith(">")) continue;
+    if (/^[-*•\d]/.test(s)) items.push(s.replace(/^[-*•]\s*/, "").trim());
+  }
+  return items;
+}
+
+function buildStoreMeta(mp) {
+  const memberships = mp?.owned_memberships || [];
+  const meta = {};
+  for (const st of ALL_STORES) {
+    const redirectInfo = CART_REDIRECT_SUPPORT[st] || {
+      supported: false,
+      mode: "assisted_links",
+      baseUrl: "",
+      note: "",
+    };
+    const memb = memberships.find((m) => m.store === st) || null;
+    const stPref = mp?.store_channel_preferences?.[st];
+    const customNote = stPref?.notes && stPref?.delivery_supported === false ? stPref.notes : redirectInfo.note;
+    meta[st] = {
+      key: st,
+      name: STORE_NAMES[st] || st,
+      ...redirectInfo,
+      note: customNote,
+      membership: memb,
+    };
+  }
+  return meta;
+}
+
+export function getFullState() {
+  ensureBootstrapContext();
+  const comparison = readJsonSafe(LATEST_COMP_PATH, null);
+  const mediosPago = loadMediosPago();
+  const catalog = loadCatalog();
+  const confirmedCart = readJsonSafe(CONFIRMED_CART_PATH, null);
+  const listaActual = readListaActualLines();
+
+  return {
+    comparison,
+    medios_pago: mediosPago,
+    catalog_items: catalog.items || {},
+    confirmed_cart: confirmedCart,
+    lista_actual: listaActual,
+    store_meta: buildStoreMeta(mediosPago),
+    coto_credentials_configured: hasCotoCredentials(BASE_DIR),
+    coto_cart_url: COTO_CART_URL,
+  };
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+async function readBodyJson(req, maxBytes = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error("Payload too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const raw = Buffer.concat(chunks).toString("utf8").trim();
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function parseItemsText(itemsText) {
+  return String(itemsText || "")
+    .split(/\r?\n|;/)
+    .map((s) => s.trim())
+    .filter((s) => s && !s.startsWith("#") && !s.startsWith(">"))
+    .map((s) => (/^[-*•\d]/.test(s) ? s : `- ${s}`));
+}
+
+export function createWebHandler() {
+  return async (req, res) => {
+    const urlObj = new URL(req.url || "/", "http://127.0.0.1");
+    const pathname = urlObj.pathname;
+
+    if (req.method === "GET" && pathname === "/api/state") {
+      sendJson(res, 200, getFullState());
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/compare") {
+      try {
+        const body = await readBodyJson(req);
+        const rawItems = parseItemsText(body.itemsText);
+        if (rawItems.length === 0) {
+          sendJson(res, 400, { ok: false, error: "Ingresá al menos un producto para comparar." });
+          return;
+        }
+        const stores = Array.isArray(body.stores) && body.stores.length > 0
+          ? body.stores.filter((s) => ALL_STORES.includes(s))
+          : ALL_STORES;
+
+        if (body.saveToListaActual !== false) {
+          const nowUtc = new Date().toISOString().replace(/\.\d{3}Z$/, " UTC").replace("T", " ");
+          const cleanLines = rawItems.map((it) => `- ${it.replace(/^[-*•]\s*/, "")}`);
+          const content = `# Lista de Compras Actual\n\n> Actualizada: ${nowUtc}\n\n${cleanLines.join("\n")}\n`;
+          fs.writeFileSync(LISTA_ACTUAL_PATH, content, "utf8");
+        }
+
+        await compareShoppingList(rawItems, stores, true);
+        sendJson(res, 200, { ok: true, state: getFullState() });
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: String(err.message || err) });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/confirm") {
+      try {
+        const body = await readBodyJson(req);
+        const itemsByStore = body.itemsByStore || {};
+        const confirmedStores = {};
+
+        for (const [storeKey, storePayload] of Object.entries(itemsByStore)) {
+          const items = Array.isArray(storePayload?.items) ? storePayload.items : [];
+          if (items.length === 0) continue;
+          const redirectMeta = CART_REDIRECT_SUPPORT[storeKey] || {
+            supported: false,
+            mode: "assisted_links",
+            baseUrl: "",
+            note: "",
+          };
+          const cartUrl = buildVtexCartUrl(storeKey, items);
+          const cartBatches = buildVtexCartBatches(storeKey, items);
+          confirmedStores[storeKey] = {
+            ...storePayload,
+            store_key: storeKey,
+            store_name: STORE_NAMES[storeKey] || storeKey,
+            redirect_supported: Boolean(cartUrl),
+            redirect_mode: redirectMeta.mode,
+            redirect_note: redirectMeta.note,
+            base_url: redirectMeta.baseUrl,
+            cart_url: cartUrl,
+            cart_batches: cartBatches,
+          };
+        }
+
+        const confirmed = {
+          confirmed_at_utc: new Date().toISOString().replace(/\.\d{3}Z$/, " UTC").replace("T", " "),
+          strategy: body.strategy || "custom",
+          strategy_label: body.strategyLabel || "Lista Confirmada",
+          day_key: body.dayKey || "hoy",
+          shipping_mode: body.shippingMode || "delivery",
+          totals: body.totalsSummary || {},
+          stores: confirmedStores,
+        };
+
+        atomicWriteJson(CONFIRMED_CART_PATH, confirmed);
+        sendJson(res, 200, { ok: true, confirmed_cart: confirmed });
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: String(err.message || err) });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/coto/sync-cart") {
+      try {
+        const body = await readBodyJson(req);
+        const items = Array.isArray(body.items) ? body.items : [];
+        const result = await syncCotoCart({
+          items,
+          clearFirst: Boolean(body.clearFirst),
+          baseDir: BASE_DIR,
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        sendJson(res, statusCode, {
+          ok: false,
+          code: err?.code || "COTO_SYNC_ERROR",
+          error: String(err?.message || err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/dia/check-stock") {
+      try {
+        const body = await readBodyJson(req);
+        const items = Array.isArray(body.items) ? body.items : [];
+        const mp = loadMediosPago();
+        const diaPref = mp?.store_channel_preferences?.dia || {};
+        const seller = String(diaPref.vtex_seller || "1");
+        const postalCode = String(diaPref.postal_code || mp?.location?.postal_code || "1425");
+        const geoCoordinates = Array.isArray(diaPref.geo_coordinates) ? diaPref.geo_coordinates : undefined;
+        const branchName = String(diaPref.branch_name || mp?.location?.dia_branch_name || mp?.location?.city || "Día Online");
+
+        if (items.length === 0) {
+          sendJson(res, 200, {
+            ok: true,
+            branch_name: branchName,
+            seller,
+            checked_at: new Date().toISOString(),
+            results: [],
+            summary: { ok_count: 0, partial_count: 0, out_count: 0 },
+          });
+          return;
+        }
+
+        const simResp = await fetch(
+          "https://diaonline.supermercadosdia.com.ar/api/checkout/pub/orderForms/simulation?sc=1",
+          {
+            method: "POST",
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            signal: AbortSignal.timeout(10000),
+            body: JSON.stringify({
+              items: items.map((it) => ({
+                id: String(it.sku || ""),
+                quantity: Math.max(1, parseInt(it.qty ?? 1, 10) || 1),
+                seller,
+              })),
+              country: "ARG",
+              postalCode,
+              ...(geoCoordinates ? { geoCoordinates } : {}),
+            }),
+          }
+        );
+
+        if (!simResp.ok) {
+          throw new Error(`Día VTEX HTTP ${simResp.status}`);
+        }
+        const simJson = await simResp.json();
+        const simItems = Array.isArray(simJson?.items) ? simJson.items : [];
+
+        const results = items.map((reqIt, idx) => {
+          const skuStr = String(reqIt.sku || "");
+          const requestedQty = Math.max(1, parseInt(reqIt.qty ?? 1, 10) || 1);
+          const si =
+            simItems.find((x) => Number(x?.requestIndex) === idx) ||
+            simItems.find((x) => String(x?.id || "") === skuStr) ||
+            null;
+          const avail = si?.availability || "withoutStock";
+          const availableQty = avail === "available" ? Math.max(0, Number(si?.quantity || 0)) : 0;
+          const status =
+            availableQty >= requestedQty
+              ? "ok"
+              : availableQty > 0
+                ? "partial"
+                : "out";
+          const unitPrice = si
+            ? Number(((si.priceDefinition?.calculatedSellingPrice || si.sellingPrice || si.price || 0) / 100).toFixed(2))
+            : null;
+          return {
+            row_idx: reqIt.row_idx,
+            sku: skuStr,
+            product_name: reqIt.product_name || "",
+            requested_qty: requestedQty,
+            available_qty: availableQty,
+            availability: avail,
+            status,
+            unit_price: unitPrice,
+          };
+        });
+
+        const summary = {
+          ok_count: results.filter((r) => r.status === "ok").length,
+          partial_count: results.filter((r) => r.status === "partial").length,
+          out_count: results.filter((r) => r.status === "out").length,
+        };
+
+        sendJson(res, 200, {
+          ok: true,
+          branch_name: branchName,
+          seller,
+          checked_at: new Date().toISOString(),
+          results,
+          summary,
+        });
+      } catch (err) {
+        sendJson(res, 500, { ok: false, error: String(err.message || err) });
+      }
+      return;
+    }
+
+    if (req.method === "GET") {
+      const safePath = pathname === "/" ? "/index.html" : pathname;
+      const resolved = path.resolve(WEB_DIR, `.${safePath}`);
+      if (!resolved.startsWith(WEB_DIR + path.sep) && resolved !== path.join(WEB_DIR, "index.html")) {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Forbidden");
+        return;
+      }
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        const ext = path.extname(resolved).toLowerCase();
+        res.writeHead(200, {
+          "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+          "Cache-Control": "no-store",
+        });
+        fs.createReadStream(resolved).pipe(res);
+        return;
+      }
+    }
+
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+  };
+}
+
+export async function startWebServer({ port = 3456, host = "127.0.0.1" } = {}) {
+  const server = http.createServer(createWebHandler());
+  return new Promise((resolve, reject) => {
+    server.on("error", (err) => {
+      if (err.code === "EADDRINUSE") {
+        console.log(`ℹ️ El servidor web ya está corriendo en http://${host}:${port}`);
+        resolve(null);
+        return;
+      }
+      reject(err);
+    });
+    server.listen(port, host, () => {
+      console.log(`🌐 SuperOptimizer Web activo en http://${host}:${port}`);
+      resolve(server);
+    });
+  });
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const portArgIdx = process.argv.indexOf("--port");
+  const port = portArgIdx !== -1 && process.argv[portArgIdx + 1]
+    ? parseInt(process.argv[portArgIdx + 1], 10)
+    : parseInt(process.env.PORT || "3456", 10);
+  startWebServer({ port }).catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

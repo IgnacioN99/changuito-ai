@@ -1,0 +1,248 @@
+{
+  "description": "Plantilla de medios de pago, bancos, billeteras, ubicación y promociones activas del usuario. Al correr 'npm run setup' o cualquier comando del CLI se copia automáticamente a context/medios_pago.json (ignorado por Git) para que lo adaptes a tu ciudad y tarjetas.",
+  "owned_payment_methods": [
+    {
+      "id": "modo_bancos",
+      "name": "MODO (Bancos adheridos Crédito / Débito)",
+      "type": "bank_wallet",
+      "networks": ["Visa", "Mastercard", "MODO"],
+      "keywords": ["modo"]
+    },
+    {
+      "id": "bna_modo",
+      "name": "Banco Nación / BNA+ (Crédito y Débito vía MODO)",
+      "type": "bank_card",
+      "networks": ["Visa Crédito", "Mastercard Crédito", "Mastercard Débito", "MODO"],
+      "keywords": ["bna", "banco nacion", "banco nación"]
+    },
+    {
+      "id": "mercado_pago",
+      "name": "Mercado Pago (Dinero en Cuenta / QR)",
+      "type": "fintech_wallet",
+      "networks": ["Mercado Pago", "Dinero en Cuenta MP", "QR Mercado Pago"],
+      "keywords": ["mercado pago", "mercadopago", "dinero en cuenta"]
+    },
+    {
+      "id": "cuenta_dni",
+      "name": "Cuenta DNI (Banco Provincia)",
+      "type": "bank_wallet",
+      "networks": ["Cuenta DNI", "QR Banco Provincia"],
+      "keywords": ["cuenta dni", "banco provincia", "bapro"]
+    },
+    {
+      "id": "personal_pay",
+      "name": "Personal Pay (Visa Débito)",
+      "type": "fintech_debit",
+      "networks": ["Visa Débito"],
+      "keywords": ["personal pay", "personalpay"]
+    }
+  ],
+  "owned_memberships": [
+    {
+      "id": "mi_carrefour",
+      "store": "carrefour",
+      "name": "Mi Carrefour Clásico (Fidelidad)",
+      "keywords": ["mi carrefour"]
+    },
+    {
+      "id": "comunidad_coto",
+      "store": "coto",
+      "name": "Comunidad Coto",
+      "keywords": ["comunidad", "comunidad coto"]
+    },
+    {
+      "id": "club_dia",
+      "store": "dia",
+      "name": "Club Día",
+      "keywords": ["club dia", "club día"]
+    },
+    {
+      "id": "mas_club",
+      "store": "masonline",
+      "name": "MásClub (ChangoMás / MásOnline)",
+      "keywords": ["masclub", "másclub", "changomas"]
+    }
+  ],
+  "location": {
+    "city": "CABA",
+    "province": "Buenos Aires",
+    "postal_code": "1425",
+    "vital_branch_id": 1,
+    "vital_branch_name": "AMBA (configurable por id de sucursal Vital)"
+  },
+  "store_channel_preferences": {
+    "coto": {
+      "hybrid_default": "pickup",
+      "presencial_ok": true,
+      "delivery_supported": true,
+      "remote_only": false,
+      "notes": "Habilitado tanto presencial ($0 envío) como envío online en Coto Digital."
+    },
+    "carrefour": {
+      "hybrid_default": "delivery",
+      "presencial_ok": true,
+      "delivery_supported": true,
+      "remote_only": false,
+      "notes": "Habilitado online y sucursales Hiper/Market/Express."
+    },
+    "masonline": {
+      "hybrid_default": "delivery",
+      "presencial_ok": true,
+      "delivery_supported": true,
+      "remote_only": false,
+      "notes": "Habilitado envío online y retiro en ChangoMás."
+    },
+    "dia": {
+      "hybrid_default": "pickup",
+      "presencial_ok": true,
+      "delivery_supported": true,
+      "remote_only": false,
+      "postal_code": "1425",
+      "notes": "Si en tu ciudad Día no hace envíos online, cambiá delivery_supported a false y configurá vtex_seller + postal_code de tu sucursal cercana."
+    },
+    "disco": {
+      "hybrid_default": "delivery",
+      "presencial_ok": true,
+      "delivery_supported": true,
+      "remote_only": false,
+      "notes": "Habilitado online y presencial."
+    }
+  },
+  "gmail_promo_sources": {
+    "account": "tu_usuario@gmail.com",
+    "recommended_query": "from:(cotodigital@cotomailing2.com.ar OR newsletter@news.supermercadosdia.com.ar OR info@changomas.com.ar OR no_responder@experiencia.carrefour.com.ar OR novedades@modo.com.ar OR newsletter@comunicaciones.supermayoristavital.com.ar) newer_than:7d"
+  },
+  "excluded_promo_keywords": [
+    "tarjeta carrefour",
+    "credito carrefour",
+    "crédito carrefour",
+    "prepaga carrefour",
+    "cencosud",
+    "tarjeta coto",
+    "tci",
+    "anses",
+    "jubilados",
+    "jubilado",
+    "pensionado"
+  ],
+  "shipping_defaults": {
+    "standard_delivery_fee_ars": 3500,
+    "pickup_fee_ars": 0
+  },
+  "saving_thresholds": {
+    "marginal_max_ars": 5000,
+    "significant_min_ars": 10000,
+    "notes": "Diferencias menores a $5.000 priorizan simplicidad; desde $10.000 justifica dividir días o supermercados."
+  },
+  "theoretical_card_promos": {
+    "coto": {
+      "label": "Comunidad Coto (15% en 1 pago días seleccionados) / MODO BNA+",
+      "best_pct": 0.15,
+      "cap_ars": 0,
+      "min_purchase_ars": 0,
+      "condition": "Configurable según promociones vigentes del mes en Coto Digital y sucursales."
+    },
+    "carrefour": {
+      "label": "Mercado Pago Dinero en Cuenta / MODO Bancos (20% según día)",
+      "best_pct": 0.2,
+      "cap_ars": 15000,
+      "min_purchase_ars": 0,
+      "condition": "Configurable según promociones bancarias vigentes del mes en Carrefour."
+    },
+    "dia": {
+      "label": "MODO Bancos (20% con tope) / Club Día",
+      "best_pct": 0.2,
+      "cap_ars": 20000,
+      "min_purchase_ars": 35000,
+      "condition": "Configurable según promociones vigentes en Día Online y tiendas físicas."
+    },
+    "masonline": {
+      "label": "MODO Bancos (20% días seleccionados)",
+      "best_pct": 0.2,
+      "cap_ars": 25000,
+      "min_purchase_ars": 75000,
+      "condition": "Configurable según promociones vigentes en MásOnline / ChangoMás."
+    },
+    "disco": {
+      "label": "MODO Bancos (20% días seleccionados)",
+      "best_pct": 0.2,
+      "cap_ars": 25000,
+      "min_purchase_ars": 100000,
+      "condition": "Configurable según promociones vigentes en Disco."
+    }
+  },
+  "weekly_calendar": {
+    "lunes": {
+      "day_name": "Lunes",
+      "highlights": [
+        {
+          "store": "carrefour",
+          "channel": "online",
+          "title": "Ejemplo Lunes Mercado Pago en Carrefour Online",
+          "discount": "20% con Dinero en Cuenta MP (tope configurable)",
+          "payment": "Mercado Pago (Dinero en Cuenta)",
+          "min_purchase_ars": 0,
+          "cap_ars": 15000,
+          "non_stackable": false,
+          "notes": "Actualizá los días y topes vigentes del mes con 'node scripts/super_cli.mjs promo-day' o editando context/medios_pago.json."
+        }
+      ]
+    },
+    "martes": {
+      "day_name": "Martes",
+      "highlights": [
+        {
+          "store": "coto",
+          "channel": "online_y_presencial",
+          "title": "Ejemplo Comunidad Coto",
+          "discount": "15% de descuento en el acto en 1 pago",
+          "payment": "Cualquier medio habilitado presentando Comunidad Coto",
+          "min_purchase_ars": 0,
+          "cap_ars": 0,
+          "notes": "Verificar días vigentes del mes en cotodigital.com.ar."
+        }
+      ]
+    },
+    "miercoles": {
+      "day_name": "Miércoles",
+      "is_golden_day": true,
+      "highlights": [
+        {
+          "store": "carrefour",
+          "channel": "online_y_presencial",
+          "title": "Ejemplo Miércoles Bancos / MODO en Carrefour",
+          "discount": "20% de reintegro vía MODO (tope según banco)",
+          "payment": "Bancos adheridos vía MODO",
+          "min_purchase_ars": 70000,
+          "cap_ars": 15000,
+          "non_stackable": false,
+          "notes": "Verificar bancos y topes vigentes en carrefour.com.ar/descuentos-bancarios."
+        }
+      ]
+    },
+    "jueves": {
+      "day_name": "Jueves",
+      "highlights": []
+    },
+    "viernes": {
+      "day_name": "Viernes",
+      "highlights": [
+        {
+          "store": "dia",
+          "channel": "online_y_presencial",
+          "title": "Ejemplo Viernes MODO en Día",
+          "discount": "20% de reintegro acumulable con MODO",
+          "payment": "Bancos adheridos vía MODO",
+          "min_purchase_ars": 35000,
+          "cap_ars": 20000,
+          "non_stackable": false,
+          "notes": "Verificar vigencia mensual en Día y app MODO."
+        }
+      ]
+    },
+    "sabado_domingo": {
+      "day_name": "Sábado y Domingo",
+      "highlights": []
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Edit|Write|run_command|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/hooks/pre_super_guard.mjs"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,1528 @@
+{
+  "description": "Catálogo canónico y matriz de decisión del usuario: guarda marcas innegociables vs flexibles, palabras prohibidas (exclude_terms) y equivalencias EAN-13.",
+  "global_exclude_terms": [
+    "mascota",
+    "perro",
+    "gato"
+  ],
+  "items": {
+    "leche_liviana_serenisima_1l": {
+      "canonical_name": "Leche Larga Vida Parcialmente Descremada 1% 1L",
+      "ean": "7790742363107",
+      "search_query": "leche larga vida descremada 1l",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Serenísima",
+        "La Serenisima"
+      ],
+      "acceptable_brands": [
+        "La Serenísima",
+        "La Serenisima",
+        "Tregar"
+      ],
+      "must_contain": [],
+      "exclude_terms": [
+        "sachet",
+        "polvo",
+        "infantil",
+        "bebe",
+        "almendra",
+        "soja",
+        "deslactosada",
+        "proteina",
+        "colageno",
+        "barista",
+        "chocolatada",
+        "200ml",
+        "200 ml"
+      ],
+      "aliases": [
+        "leche descremada",
+        "leche liviana",
+        "leche serenisima verde",
+        "leche la serenisima 1l"
+      ],
+      "decision_notes": "Marca preferida siempre La Serenísima; única marca alternativa permitida Tregar."
+    },
+    "leche_entera_serenisima_1l": {
+      "canonical_name": "Leche Larga Vida Entera Clásica 3% 1L",
+      "ean": "7790742363008",
+      "search_query": "leche larga vida entera 1l",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Serenísima"
+      ],
+      "acceptable_brands": [
+        "Tregar",
+        "Ilolay",
+        "Verónica",
+        "Milkaut",
+        "Carrefour",
+        "Dia"
+      ],
+      "must_contain": [],
+      "exclude_terms": [
+        "sachet",
+        "polvo",
+        "infantil",
+        "bebe",
+        "deslactosada",
+        "200ml",
+        "200 ml"
+      ],
+      "aliases": [
+        "leche entera",
+        "leche serenisima roja",
+        "leche clasica 1l"
+      ],
+      "decision_notes": "Nunca sachet ni en polvo; solo caja o botella larga vida 1L."
+    },
+    "coca_sin_azucar_15l": {
+      "canonical_name": "Gaseosa Coca-Cola Sin Azúcares 1.5L",
+      "ean": "7790895067556",
+      "search_query": "gaseosa coca cola sin azucar 1.5",
+      "tier_policy": "strict",
+      "preferred_brands": [
+        "Coca-Cola",
+        "Coca Cola"
+      ],
+      "acceptable_brands": [
+        "Coca-Cola",
+        "Coca Cola"
+      ],
+      "must_contain": [
+        "coca"
+      ],
+      "exclude_terms": [
+        "pepsi",
+        "7up",
+        "7 up",
+        "paso de los toros",
+        "sprite",
+        "fanta",
+        "powerade",
+        "aquarius",
+        "manaos",
+        "cunnington",
+        "354",
+        "lata",
+        "500ml",
+        "500 ml"
+      ],
+      "aliases": [
+        "coca zero",
+        "coca zero 1.5",
+        "coca sin azucar 1.5",
+        "coca de litro y medio"
+      ],
+      "decision_notes": "Fidelidad estricta: solo Coca-Cola Zero / Sin Azúcares. Si no hay 1.5L, buscar Coca-Cola Sin Azúcar en 2.25L o 2L, nunca otra marca ni sabor lima/manzana."
+    },
+    "yerba_playadito_1kg": {
+      "canonical_name": "Yerba Mate Playadito Suave 1Kg",
+      "ean": "7793704000928",
+      "search_query": "yerba mate playadito 1 kg",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Playadito"
+      ],
+      "acceptable_brands": [
+        "Playadito",
+        "Mañanita",
+        "Taragüi",
+        "Rosamonte",
+        "Nobleza Gaucha",
+        "Amanda"
+      ],
+      "must_contain": [
+        "yerba"
+      ],
+      "exclude_terms": [
+        "cocido",
+        "saquitos",
+        "compuesta",
+        "hierbas",
+        "saborizada",
+        "500g",
+        "500 g",
+        "500 gr"
+      ],
+      "aliases": [
+        "yerba",
+        "yerba playadito",
+        "playadito kilo"
+      ],
+      "decision_notes": "Preferida Playadito 1kg. Para Carrito Ahorro se puede evaluar Mañanita, Taragüi o Amanda de 1kg si tiene descuento fuerte."
+    },
+    "fideos_tirabuzon_matarazzo_500g": {
+      "canonical_name": "Fideos Tirabuzón de Sémola 500g",
+      "ean": "7790070336293",
+      "search_query": "fideos tirabuzon 500 g",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Matarazzo",
+        "Lucchetti",
+        "Don Vicente"
+      ],
+      "acceptable_brands": [
+        "Matarazzo",
+        "Lucchetti",
+        "Don Vicente",
+        "Knorr",
+        "Terrabusi",
+        "Arcor",
+        "Carrefour",
+        "Dia"
+      ],
+      "must_contain": [
+        "tirabuzon"
+      ],
+      "exclude_terms": [
+        "integral",
+        "integrales",
+        "vegetal",
+        "vegetales",
+        "tricolor",
+        "sin tacc",
+        "arroz",
+        "maiz",
+        "espinaca",
+        "morron"
+      ],
+      "aliases": [
+        "fideos",
+        "fideos tirabuzon",
+        "tirabuzon matarazzo"
+      ],
+      "decision_notes": "IMPORTANTE: Excluir fideos integrales o de arroz salvo pedido explícito. En Carrito Fiel priorizar Matarazzo/Lucchetti común; en Carrito Ahorro acepta Terrabusi/Knorr/marca propia."
+    },
+    "dulce_de_leche_repostero_serenisima_400g": {
+      "canonical_name": "Dulce de Leche Repostero 400g",
+      "ean": "7790742067005",
+      "search_query": "dulce de leche repostero 400g",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Serenísima",
+        "Vacalin",
+        "San Ignacio"
+      ],
+      "acceptable_brands": [
+        "La Serenísima",
+        "Vacalin",
+        "San Ignacio",
+        "Ilolay",
+        "Milkaut",
+        "Tregar"
+      ],
+      "must_contain": [
+        "repostero"
+      ],
+      "exclude_terms": [
+        "bebible",
+        "alimento lacteo",
+        "helado",
+        "postre"
+      ],
+      "aliases": [
+        "dulce de leche repostero",
+        "ddl repostero"
+      ],
+      "decision_notes": "Preferido La Serenísima o Vacalin Repostero 400g."
+    },
+    "mayonesa_hellmanns_liviana_950g": {
+      "canonical_name": "Mayonesa Liviana Hellmanns Doypack 950g",
+      "ean": "7794000007086",
+      "search_query": "mayonesa 950",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Hellmanns",
+        "Hellmann's",
+        "Hellmann´s"
+      ],
+      "acceptable_brands": [
+        "Hellmanns",
+        "Hellmann's",
+        "Hellmann´s",
+        "Natura",
+        "Heinz",
+        "Fanacoa",
+        "Danica"
+      ],
+      "must_contain": [
+        "mayonesa"
+      ],
+      "exclude_terms": [
+        "salsa golf",
+        "ketchup",
+        "mostaza",
+        "ajo",
+        "oliva",
+        "ahumada",
+        "picante",
+        "vegana",
+        "notmayo",
+        "237",
+        "250",
+        "475",
+        "500"
+      ],
+      "aliases": [
+        "mayonesa hellmanns liviana 950g",
+        "mayonesa",
+        "mayonesa liviana",
+        "mayonesa hellmanns",
+        "hellmanns liviana",
+        "mayonesa 950",
+        "mayonesa hellmanns 950g",
+        "mayonesa liviana hellmanns 950g"
+      ],
+      "decision_notes": "Producto fijo del usuario: Mayonesa Liviana Hellmanns 950g (EAN 7794000007086). Mostrar alternativas (ej. Natura 950g o Hellmanns Clásica) en Modo Ahorro pero buscar específicamente este en Mis Marcas."
+    },
+    "cafe_dolca_suave_160g": {
+      "canonical_name": "Café Nescafé Dolca Suave Repuesto Doypack 160g",
+      "ean": "8445292738200",
+      "search_query": "cafe dolca suave 160",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Nescafé",
+        "Nescafe",
+        "Dolca"
+      ],
+      "acceptable_brands": [
+        "Nescafé",
+        "Nescafe",
+        "Dolca",
+        "La Virginia",
+        "Cabrales",
+        "Arlistán",
+        "Arlistan",
+        "Bonafide"
+      ],
+      "must_contain": [
+        "cafe"
+      ],
+      "exclude_terms": [
+        "frasco",
+        "170g",
+        "170 g",
+        "170gr",
+        "170 gr",
+        "50g",
+        "50 g",
+        "50gr",
+        "50 gr",
+        "100g",
+        "100 g",
+        "100gr",
+        "100 gr",
+        "molido",
+        "torrado",
+        "grano",
+        "capsula",
+        "cápsula",
+        "cappuccino",
+        "mocha"
+      ],
+      "aliases": [
+        "cafe dolca suave 160g",
+        "cafe",
+        "café",
+        "cafe dolca",
+        "cafe dolca suave",
+        "dolca suave 160g",
+        "nescafe dolca suave 160g",
+        "repuesto cafe dolca",
+        "cafe nescafe dolca suave 160g"
+      ],
+      "decision_notes": "Producto fijo del usuario: Café Nescafé Dolca Suave 160g repuesto bolsa PET/doypack (EAN 8445292738200), NUNCA el frasco de vidrio de 170g/100g/50g. Mostrar alternativas en Modo Ahorro pero priorizar este repuesto."
+    },
+    "mermelada_durazno_campagnola_390g": {
+      "canonical_name": "Mermelada Durazno La Campagnola Frasco 390g",
+      "ean": "7793360131516,7793360129902",
+      "search_query": "mermelada durazno 390",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Campagnola",
+        "BC"
+      ],
+      "acceptable_brands": [
+        "La Campagnola",
+        "BC",
+        "Arcor",
+        "Cormillot",
+        "Canale",
+        "Noel"
+      ],
+      "must_contain": [
+        "mermelada",
+        "durazno"
+      ],
+      "exclude_terms": [
+        "frutilla",
+        "arandano",
+        "arándano",
+        "ciruela",
+        "naranja",
+        "frambuesa",
+        "damasco",
+        "higo",
+        "mango",
+        "pouch",
+        "sobre"
+      ],
+      "aliases": [
+        "mermelada durazno campagnola 390g",
+        "mermelada",
+        "mermelada durazno",
+        "mermelada la campagnola",
+        "mermelada durazno la campagnola",
+        "mermelada durazno la campagnola fra 390 grm",
+        "mermelada bc durazno"
+      ],
+      "decision_notes": "Producto fijo del usuario: Mermelada Durazno La Campagnola Frasco 390g (EAN 7793360131516 BC / 7793360129902 Selección). Mostrar alternativas en Modo Ahorro."
+    },
+    "leche_serenisima_protein_1l": {
+      "canonical_name": "Leche La Serenísima Protein 1L (Sachet o Botella)",
+      "ean": "7790742352101,7790742358608",
+      "search_query": "leche serenisima 1l",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Serenísima",
+        "La Serenisima"
+      ],
+      "acceptable_brands": [
+        "La Serenísima",
+        "La Serenisima",
+        "Tregar"
+      ],
+      "must_contain": [
+        "leche"
+      ],
+      "exclude_terms": [
+        "polvo",
+        "chocolate",
+        "chocolatada",
+        "infantil",
+        "bebe",
+        "almendra",
+        "soja",
+        "200ml",
+        "200 ml",
+        "crema de leche",
+        "dulce"
+      ],
+      "aliases": [
+        "leche serenisima protein 1l",
+        "leche",
+        "leche protein",
+        "leche la serenisima protein",
+        "leche la serenisima protein 1 litro",
+        "leche serenisima"
+      ],
+      "decision_notes": "Priorizar siempre La Serenísima Protein 1L eligiendo entre Sachet (EAN 7790742352101) y Botella Larga Vida (EAN 7790742358608) la que esté más barata en cada súper. En Modo Ahorro evaluar otra línea de La Serenísima 1L o como única alternativa externa Tregar."
+    },
+    "papel_higienico_doble_hoja_4u": {
+      "canonical_name": "Papel Higiénico Doble Hoja Paquete 4 Unidades",
+      "ean": "7793344901036,7790250015567,7791828900186,7791828900049,7793344000517,7790250015543,8480017169495,7798184230919",
+      "search_query": "papel higienico doble hoja 4",
+      "tier_policy": "price_first",
+      "preferred_brands": [
+        "Higienol",
+        "Felpita",
+        "Elegante",
+        "Elite",
+        "Campanita",
+        "Sussex"
+      ],
+      "acceptable_brands": [
+        "Higienol",
+        "Felpita",
+        "Elegante",
+        "Elite",
+        "Campanita",
+        "Sussex",
+        "Boral",
+        "Carrefour",
+        "Dia",
+        "Cristal Del Lago"
+      ],
+      "must_contain": [
+        "doble hoja",
+        "4"
+      ],
+      "exclude_terms": [
+        "simple",
+        "hoja simple",
+        "6 u",
+        "6u",
+        "6 un",
+        "6 ud",
+        "12",
+        "24",
+        "cocina",
+        "rollo de cocina",
+        "servilleta",
+        "pañuelo",
+        "humedo",
+        "húmedo"
+      ],
+      "aliases": [
+        "papel higienico doble hoja 4u",
+        "papel higienico",
+        "papel higienico 4",
+        "papel higienico doble hoja",
+        "papel higienico doble hoja paquete 4 unidades"
+      ],
+      "decision_notes": "Cualquier marca reconocida siempre que sea Papel Higiénico Doble Hoja en paquete de 4 unidades (en Vital suele estar Higienol Plus 4x30m en oferta)."
+    },
+    "lavandina_ayudin_4l": {
+      "canonical_name": "Lavandina Ayudín 4L (Prioridad 4 Litros)",
+      "ean": "7793253006716,7793253005627,7793253003739,7793253003760",
+      "search_query": "lavandina 4",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Ayudín",
+        "Ayudin"
+      ],
+      "acceptable_brands": [
+        "Ayudín",
+        "Ayudin",
+        "Querubín",
+        "Querubin",
+        "Carrefour",
+        "Dia",
+        "Coto",
+        "Ala"
+      ],
+      "must_contain": [
+        "lavandina",
+        "4"
+      ],
+      "exclude_terms": [
+        "1 l",
+        "1l",
+        "1 lt",
+        "1lt",
+        "1 lts",
+        "2 l",
+        "2l",
+        "2 lt",
+        "2lt",
+        "2 lts",
+        "2000",
+        "700",
+        "500",
+        "gel",
+        "ropa",
+        "pastilla",
+        "inodoro",
+        "toallita",
+        "gatillo",
+        "spray"
+      ],
+      "aliases": [
+        "lavandina ayudin 4l",
+        "lavandina",
+        "lavandina 4l",
+        "lavandina ayudin",
+        "lavandina ayudin 4 l"
+      ],
+      "decision_notes": "Objetivo 4 Litros de Lavandina. Priorizar Ayudín 4L (Clásica o Lavanda), pero SIEMPRE chequear si 2x botellas de 2L con promo en 2da unidad (ej. 2da al 50%/70%) o descuento directo quedan más baratas que 1x bidón de 4L para el mismo volumen."
+    },
+    "procenex_pisos_18l": {
+      "canonical_name": "Limpiador Líquido Pisos Procenex 1.8L (Pref. Marina)",
+      "ean": "7791130683784,7791130148016,7791130683760,7791130683791,7791130963374",
+      "search_query": "limpiador pisos 1.8",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Procenex"
+      ],
+      "acceptable_brands": [
+        "Procenex",
+        "Poett",
+        "Ayudín",
+        "Ayudin",
+        "Lysoform",
+        "Cif",
+        "Carrefour",
+        "Dia"
+      ],
+      "must_contain": [
+        "1"
+      ],
+      "exclude_terms": [
+        "900",
+        "800",
+        "420",
+        "500",
+        "5l",
+        "5 l",
+        "5 lt",
+        "5 lts",
+        "inodoro",
+        "canasta",
+        "pastilla",
+        "plastificado",
+        "madera"
+      ],
+      "aliases": [
+        "procenex pisos 18l",
+        "procenex",
+        "procenex 1.8",
+        "procenex marina",
+        "procenex limpiador liquido para pisos marina 1.8l",
+        "limpiador de pisos 1.8l"
+      ],
+      "decision_notes": "Lo más importante es que sea formato de 1.8 Litros. Preferido Procenex Marina 1.8L (o Lavanda/Limón/Tropical 1.8L si Marina no está en ese súper); en Modo Ahorro muestra alternativas de 1.8L."
+    },
+    "pasta_dental_colgate_140g": {
+      "canonical_name": "Pasta Dental COLGATE Luminous White Brilliant 140g",
+      "ean": "7891024005064",
+      "search_query": "pasta dental colgate 140",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Colgate"
+      ],
+      "acceptable_brands": [
+        "Colgate",
+        "Kolynos",
+        "Odol",
+        "Sensodyne"
+      ],
+      "must_contain": [
+        "140"
+      ],
+      "exclude_terms": [
+        "cepillo",
+        "enjuague",
+        "hilo",
+        "kids",
+        "infantil",
+        "bebe",
+        "tableta",
+        "dulce",
+        "vauquita",
+        "50g",
+        "50 g",
+        "50 gr",
+        "70g",
+        "70 g",
+        "70 gr",
+        "90g",
+        "90 g",
+        "90 gr",
+        "100g",
+        "100 g",
+        "100 gr",
+        "110g",
+        "110 g",
+        "110 gr"
+      ],
+      "aliases": [
+        "pasta dental colgate 140g",
+        "pasta dental",
+        "dentifrico",
+        "colgate",
+        "colgate 140",
+        "colgate luminous white",
+        "pasta dental colgate luminous white brilliant 140g",
+        "pasta de dientes"
+      ],
+      "decision_notes": "Priorizar tamaño 140g: en Mis Marcas busca Colgate Luminous White Brilliant 140g (EAN 7891024005064); en Modo Ahorro acepta la presentación común de 140g (ej. Colgate Triple Acción / Triple Beneficio / Herbal 140g)."
+    },
+    "yerba_cachamate_1kg": {
+      "canonical_name": "Yerba Mate Con Hierbas Aromáticas (Rosa) Cachamate 1Kg",
+      "ean": "7792280005716,7792280005709,7792280005723",
+      "search_query": "yerba hierbas 1 kg",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Cachamate"
+      ],
+      "acceptable_brands": [
+        "Cachamate",
+        "CBSé",
+        "Cbse",
+        "Verdeflor"
+      ],
+      "must_contain": [
+        "yerba",
+        "1"
+      ],
+      "exclude_terms": [
+        "500g",
+        "500 g",
+        "500gr",
+        "500 gr",
+        "saquito",
+        "cocido",
+        "coco",
+        "naranja"
+      ],
+      "aliases": [
+        "yerba cachamate 1kg",
+        "yerba cachamate",
+        "cachamate",
+        "yerba mate c hierb aromaticas cachamate paq 1 kgm",
+        "cachamate rosa 1kg",
+        "yerba compuesta"
+      ],
+      "decision_notes": "Preferida Yerba Mate Cachamate con Hierbas Aromáticas (Rosa) 1kg (EAN 7792280005716). En Modo Ahorro o donde no haya Cachamate 1kg, mostrar alternativa de 1kg con hierbas (ej. CBSé Hierbas Serranas 1kg)."
+    },
+    "queso_untable_290g": {
+      "canonical_name": "Queso Untable Clásico 290g (Pref. Finlandia / Ahorro La Paulina)",
+      "ean": "7790742373205,7794990879656",
+      "search_query": "queso crema 290",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Finlandia"
+      ],
+      "acceptable_brands": [
+        "Finlandia",
+        "La Paulina",
+        "Casancrem",
+        "Ilolay",
+        "Tregar",
+        "Milkaut"
+      ],
+      "must_contain": [
+        "290"
+      ],
+      "exclude_terms": [
+        "180",
+        "190",
+        "200",
+        "250",
+        "light",
+        "brie",
+        "azul",
+        "cheddar",
+        "danbo",
+        "hebras",
+        "feteado",
+        "ciboulette",
+        "jamon",
+        "jamón",
+        "sardo",
+        "cremoso"
+      ],
+      "aliases": [
+        "queso untable 290g",
+        "queso crema",
+        "queso untable",
+        "finlandia",
+        "queso crema la paulina",
+        "queso crema la paulina tradicional 290 gr",
+        "queso untable finlandia clasico 290 gr",
+        "casancrem"
+      ],
+      "decision_notes": "El preferido del usuario es Queso Untable Finlandia Clásico 290g (EAN 7790742373205, Carrito Mis Marcas), pero como suele estar caro compra habitualmente Queso Crema La Paulina Tradicional 290g (EAN 7794990879656, Carrito Ahorro). Mostrar siempre ambos para ver si Finlandia tiene promo fuerte o cuánto se ahorra con La Paulina."
+    },
+    "pan_salvado_grande_560g": {
+      "canonical_name": "Pan Salvado Grande 560g-615g (Lactal / Fargo)",
+      "ean": "7793890258783,7793890262490,7793890262162",
+      "search_query": "pan salvado 600",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Lactal",
+        "Fargo"
+      ],
+      "acceptable_brands": [
+        "Lactal",
+        "Fargo",
+        "Bimbo",
+        "Oroweat",
+        "La Perla",
+        "Carrefour",
+        "Dia",
+        "Sin Marca",
+        "Generico",
+        "Genérico"
+      ],
+      "must_contain": [
+        "salvado"
+      ],
+      "exclude_terms": [
+        "315",
+        "330",
+        "350",
+        "360",
+        "370",
+        "390",
+        "400",
+        "460",
+        "pancho",
+        "hamburguesa",
+        "blanco",
+        "artesanal",
+        "rallado"
+      ],
+      "aliases": [
+        "pan salvado grande 560g",
+        "pan salvado",
+        "pan lactal salvado",
+        "pan salvado lactal",
+        "pan salvado lactal 560g",
+        "pan salvado fargo",
+        "pan salvado fargo 600g",
+        "pan de salvado grande"
+      ],
+      "decision_notes": "Priorizar envase grande (560g a 615g) de Pan Salvado (Lactal 560g/615g o Fargo 600g). Consumo habitual fijo: 2 paquetes mensuales (~c/30d)."
+    },
+    "aceite_girasol_900ml": {
+      "canonical_name": "Aceite de Girasol Botella 900ml (Formato ~1 Litro)",
+      "ean": "7790272001005,7792180001641,7790070012050,7792180137937",
+      "search_query": "aceite girasol 900",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Natura",
+        "Cañuelas",
+        "Cocinero",
+        "Pureza"
+      ],
+      "acceptable_brands": [
+        "Natura",
+        "Cañuelas",
+        "Cocinero",
+        "Pureza",
+        "Legítimo",
+        "Legitimo",
+        "Lira",
+        "Dia",
+        "Carrefour",
+        "Coto",
+        "Máxima",
+        "Maxima"
+      ],
+      "must_contain": [
+        "girasol",
+        "900"
+      ],
+      "exclude_terms": [
+        "1.5",
+        "15 l",
+        "3 l",
+        "3l",
+        "5 l",
+        "5l",
+        "mezcla",
+        "soja",
+        "oliva",
+        "maiz",
+        "maíz",
+        "aerosol",
+        "rocio",
+        "rocío",
+        "organico",
+        "orgánico"
+      ],
+      "aliases": [
+        "aceite girasol 900ml",
+        "aceite",
+        "aceite girasol",
+        "aceite de girasol",
+        "aceite girasol 1 litro",
+        "aceite girasol 1l",
+        "aceite de girasol 1 litro",
+        "aceite 900"
+      ],
+      "decision_notes": "El usuario busca la botella chica estándar de ~1 litro (900ml/900cc en Argentina), nunca la de 1.5L ni 3L ni aceite mezcla. En Mis Marcas elige el más barato entre Natura/Cañuelas/Cocinero/Pureza 900ml; en Modo Ahorro evalúa también Legítimo/Día/marca propia 900ml."
+    },
+    "jabon_liquido_diluible_500ml": {
+      "canonical_name": "Jabón Líquido Para Diluir 500ml (Rinde 3L)",
+      "ean": "7791290792838,7791290796485,8480017277923",
+      "search_query": "jabon liquido para diluir 500ml",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Skip",
+        "Ala"
+      ],
+      "acceptable_brands": [
+        "Skip",
+        "Ala",
+        "Ariel",
+        "Dia",
+        "Ecovita"
+      ],
+      "must_contain": [
+        "dilu",
+        "diluir",
+        "diluible"
+      ],
+      "exclude_terms": [
+        "polvo",
+        "barra",
+        "300ml",
+        "suavizante",
+        "repuesto",
+        "manos",
+        "algabo",
+        "veritas",
+        "rexona",
+        "bidon",
+        "3l",
+        "3 l",
+        "3 lts",
+        "3000ml"
+      ],
+      "aliases": [
+        "jabon liquido diluible",
+        "jabon diluible",
+        "jabon para diluir",
+        "jabon diluible ala o skip",
+        "jabon liquido diluible ala o skip",
+        "jabon liquido diluible puede ser ala o skip"
+      ],
+      "decision_notes": "Jabón para ropa diluible 500ml que rinde 3L. Preferido Skip o Ala; acepta marcas propias si hay gran ahorro."
+    },
+    "azucar_comun_1kg": {
+      "canonical_name": "Azúcar Común Tipo A 1kg",
+      "ean": "7792540250450,659525879112,7791720048726,7799086000389,8480017298515",
+      "search_query": "azucar comun 1kg",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Ledesma",
+        "La Campechana",
+        "Chango"
+      ],
+      "acceptable_brands": [
+        "Bulnez",
+        "La Perla",
+        "Domino",
+        "Check",
+        "Dia",
+        "Carrefour"
+      ],
+      "must_contain": [
+        "azucar",
+        "azúcar"
+      ],
+      "exclude_terms": [
+        "sin azucar",
+        "sin azúcar",
+        "edulcorante",
+        "impalpable",
+        "rubia",
+        "mascabo",
+        "negra",
+        "light",
+        "stevia",
+        "organica",
+        "banana",
+        "cereal",
+        "copos"
+      ],
+      "aliases": [
+        "azucar",
+        "azucar comun",
+        "azúcar",
+        "azucar 1kg"
+      ],
+      "decision_notes": "Azúcar blanca común tipo A 1kg. En Coto La Campechana o Ledesma; en Carrefour Bulnez/La Perla; en Día Domino/Dia."
+    },
+    "rollo_cocina_3u": {
+      "canonical_name": "Rollo de Cocina Paquete 3 Unidades",
+      "ean": "8480017091123,7791070000030,7791720002605,7791828900537,7790250022053",
+      "search_query": "rollo cocina 3",
+      "tier_policy": "price_first",
+      "preferred_brands": [
+        "Campanita",
+        "Sussex",
+        "Elite",
+        "Felpita"
+      ],
+      "acceptable_brands": [
+        "Dia",
+        "Carrefour",
+        "Check",
+        "Sol Mayor",
+        "Cristal del Lago",
+        "Elegante",
+        "Golf"
+      ],
+      "must_contain": [
+        "rollo",
+        "cocina"
+      ],
+      "exclude_terms": [
+        "aluminio",
+        "film",
+        "higienico",
+        "higiénico",
+        "servilleta",
+        "pañuelo"
+      ],
+      "aliases": [
+        "rollo de cocina",
+        "rollos de cocina",
+        "rollo cocina",
+        "papel de cocina"
+      ],
+      "decision_notes": "Rollo de cocina x 3 unidades, criterio price_first."
+    },
+    "tapa_tarta_hojaldre_400g": {
+      "canonical_name": "Tapa Para Pascualina / Tarta Hojaldrada 400g",
+      "ean": "7790070622044,7790522000062,7795711000113,7790606085411,7798270249863",
+      "search_query": "tapa pascualina hojaldre 400g",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Salteña",
+        "Villa D'Agri",
+        "Mendía"
+      ],
+      "acceptable_brands": [
+        "Carrefour",
+        "Signo de Oro",
+        "Signo De Oro",
+        "Dia",
+        "Check",
+        "Doña Noly",
+        "Ciudad del Lago",
+        "Paladini"
+      ],
+      "must_contain": [
+        "tarta",
+        "pascualina"
+      ],
+      "exclude_terms": [
+        "empanada",
+        "copetin",
+        "rotisera",
+        "criolla",
+        "semillada"
+      ],
+      "aliases": [
+        "tapa de tarta",
+        "tapa de tarta hojaldrada",
+        "tapa de pascualina hojaldrada",
+        "pascualina hojaldrada",
+        "tapa de tarta/pascualina hojaldrada",
+        "tapa de tarta pascualina hojaldrada",
+        "tarta hojaldre"
+      ],
+      "decision_notes": "Tapa para tarta hojaldrada de 400g (2 discos). La Salteña es la preferida por calidad de masa (priorizarla en ofertas o precios competitivos); en compras habituales flexibilidad de marcas (Carrefour, Signo de Oro, Villa D'Agri, Mendía)."
+    },
+    "tapa_empanada_12u": {
+      "canonical_name": "Tapas Para Empanadas 12 Unidades",
+      "ean": "7790070622013,7795711000946,8480017242013,7791664000330,7798105510342",
+      "search_query": "tapas empanadas 12",
+      "tier_policy": "price_first",
+      "preferred_brands": [
+        "La Salteña",
+        "Villa D'Agri"
+      ],
+      "acceptable_brands": [
+        "Carrefour",
+        "Signo de Oro",
+        "Signo De Oro",
+        "Dia",
+        "Check",
+        "Bulnez",
+        "Ciudad del Lago",
+        "Delicias Doradas",
+        "Bellaterra",
+        "La Italiana"
+      ],
+      "must_contain": [
+        "empanada",
+        "empanadas"
+      ],
+      "exclude_terms": [
+        "tarta",
+        "pascualina",
+        "copetin",
+        "rotisera",
+        "gluten"
+      ],
+      "aliases": [
+        "tapa de empanada",
+        "tapas de empanada",
+        "tapas empanadas",
+        "tapas para empanadas"
+      ],
+      "decision_notes": "Tapas de empanada paquete x 12 para horno/criolla. La Salteña preferida si hay buen precio/promo; si no, price_first con marcas económicas confiables (Signo de Oro, Carrefour, Villa D'Agri)."
+    },
+    "pure_tomate_520g": {
+      "canonical_name": "Puré de Tomate Tetrabrik 520g",
+      "ean": "7793360000157,7790580146115,8480017299314,7790790019063",
+      "search_query": "pure de tomate 520",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Arcor",
+        "La Campagnola",
+        "Salsati",
+        "Noel",
+        "Ciudad del Lago"
+      ],
+      "acceptable_brands": [
+        "Arcor",
+        "La Campagnola",
+        "Salsati",
+        "Noel",
+        "Ciudad del Lago",
+        "Inca",
+        "Marolio"
+      ],
+      "must_contain": [
+        "tomate"
+      ],
+      "exclude_terms": [
+        "perita",
+        "pelado",
+        "entero",
+        "extracto",
+        "salsa lista",
+        "pizza",
+        "bolognesa",
+        "fileto",
+        "portuguesa"
+      ],
+      "aliases": [
+        "pure de tomate",
+        "pure tomate",
+        "pure de tomates"
+      ],
+      "decision_notes": "Puré de tomate estándar tetrabrik 520g. El usuario aprueba Ciudad del Lago (marca propia Coto) por buena calidad junto a primeras marcas (Arcor, La Campagnola, Salsati, Noel). NO prefiere marcas propias de otros supermercados (Check de ChangoMás, Carrefour Classic, Día)."
+    },
+    "salchichas_viena_6u": {
+      "canonical_name": "Salchichas Tipo Viena Paquete 6 Unidades",
+      "ean": "7790670052364,7790670052388,7790079010828,7790360983947",
+      "search_query": "salchichas viena 6",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Swift",
+        "Paty Viena",
+        "Patyviena",
+        "Vienissima",
+        "Paladini"
+      ],
+      "acceptable_brands": [
+        "Swift",
+        "Paty Viena",
+        "Patyviena",
+        "Vienissima",
+        "Paladini",
+        "Granja Iris"
+      ],
+      "must_contain": [
+        "salchicha",
+        "salchichas"
+      ],
+      "exclude_terms": [
+        "pan",
+        "pancho",
+        "leberwurst",
+        "morcilla",
+        "chorizo",
+        "parrillera",
+        "queso",
+        "copetin",
+        "artesanal",
+        "al vacio"
+      ],
+      "aliases": [
+        "salchichas",
+        "salchicha",
+        "salchichas de viena",
+        "salchichas viena",
+        "vienissima",
+        "paty viena"
+      ],
+      "decision_notes": "Salchichas de viena x 6 unidades. El usuario suele comprar 24 unidades (4 paquetes de 6u) para stockear/guardar."
+    },
+    "manteca_200g": {
+      "canonical_name": "Manteca 200g",
+      "ean": "7798085370080,7798060850026,7790787960668,7790742080004,8480017303325",
+      "search_query": "manteca 200g",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Serenísima",
+        "Sancor",
+        "Tregar"
+      ],
+      "acceptable_brands": [
+        "Ilolay",
+        "Primer Premio",
+        "Tonadita",
+        "Carrefour",
+        "Dia",
+        "Coto",
+        "Manty",
+        "Cotampo"
+      ],
+      "must_contain": [
+        "manteca"
+      ],
+      "exclude_terms": [
+        "galletita",
+        "galletitas",
+        "medialuna",
+        "medialunas",
+        "figacita",
+        "figacitas",
+        "bizcocho",
+        "margarina",
+        "untar",
+        "untable",
+        "clarificada",
+        "ghee",
+        "banana",
+        "palmerita",
+        "palmeritas",
+        "mani",
+        "maní"
+      ],
+      "aliases": [
+        "manteca",
+        "manteca 200g",
+        "manteca 200 gr"
+      ],
+      "decision_notes": "Manteca común 200g. En Mis Marcas La Serenísima/Sancor; en Modo Ahorro acepta marcas como Primer Premio, Tonadita o Ilolay."
+    },
+    "bolsas_residuos_cierre_facil_45x55": {
+      "canonical_name": "Bolsas de Residuos Cierre Fácil 45x55cm 20 Unidades",
+      "ean": "7790117061829,7790117061836",
+      "search_query": "bolsa residuos cierra facil 45 55",
+      "tier_policy": "price_first",
+      "preferred_brands": [
+        "Asurín",
+        "Asurin",
+        "Task",
+        "Carrefour"
+      ],
+      "acceptable_brands": [
+        "Asurín",
+        "Asurin",
+        "Task",
+        "Carrefour",
+        "Virulana",
+        "La Gauchita",
+        "Rolopac"
+      ],
+      "must_contain": [
+        "bolsa"
+      ],
+      "exclude_terms": [
+        "alimentos",
+        "hermetica",
+        "hermética",
+        "ziploc",
+        "consorcio",
+        "80x110",
+        "60x90",
+        "heces",
+        "mascota",
+        "34x38",
+        "28x30"
+      ],
+      "aliases": [
+        "bolsas de basura",
+        "bolsas de residuos",
+        "bolsas basura",
+        "bolsas residuos",
+        "bolsas de basura cierre facil",
+        "bolsas cierre facil",
+        "bolsas de residuos cierre facil",
+        "bolsa de basura",
+        "bolsa de residuos",
+        "bolsas de residuos con tiras"
+      ],
+      "decision_notes": "Bolsas de residuos con cierre fácil (tiras corredizas) para tacho de cocina de 35cm de alto. Medida recomendada: 45x55 cm. Política price_first sin importar la marca."
+    },
+    "cepillo_dental_gum_classic_311": {
+      "canonical_name": "Cepillo Dental GUM Classic 311 Suave",
+      "ean": "70942003117,7798142356385,7798142356392",
+      "search_query": "cepillo dental gum classic",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "GUM",
+        "Gum"
+      ],
+      "acceptable_brands": [
+        "GUM",
+        "Gum",
+        "Colgate",
+        "Oral-B"
+      ],
+      "must_contain": [
+        "cepillo"
+      ],
+      "exclude_terms": [
+        "niños",
+        "ninos",
+        "paw patrol",
+        "trolls",
+        "interdental",
+        "ortodoncia",
+        "hilo",
+        "pasta"
+      ],
+      "aliases": [
+        "cepillo de dientes",
+        "cepillo dental",
+        "cepillo gum",
+        "cepillo dental gum",
+        "cepillo de dientes gum",
+        "cepillo dental gum classic 311",
+        "gum classic 311",
+        "cepillo dental classic 311",
+        "cepillo de dientes gum 311",
+        "gum 311",
+        "cepillo dental x 2 uni classic 311 suave gum bli 1 uni"
+      ],
+      "decision_notes": "Cepillo elegido por el usuario en compras anteriores: GUM Classic 311 Suave (en pack x2 blister o individual x1)."
+    },
+    "yogur_griego_yogurisimo_168g": {
+      "canonical_name": "Yogur Griego con Granola Yogurísimo 168g",
+      "ean": "7791337010093",
+      "search_query": "yogur griego yogurisimo granola 168",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Yogurísimo"
+      ],
+      "acceptable_brands": [
+        "Yogurísimo",
+        "La Serenísima",
+        "Tregar",
+        "Milkaut"
+      ],
+      "must_contain": [
+        "griego"
+      ],
+      "exclude_terms": [
+        "entero 1kg",
+        "bebible 1kg",
+        "sachet"
+      ],
+      "aliases": [
+        "yogur griego",
+        "yogur griego yogurisimo",
+        "yogur con granola",
+        "yogur griego 168g",
+        "yogures"
+      ],
+      "decision_notes": "Compra variable y ocasional en compras de supermercado (suele comprar yogures fuera de los supermercados en la semana). Se incluye solo a pedido explícito o como comodín para alcanzar umbrales de promociones/reintegros."
+    },
+    "detergente_magistral": {
+      "canonical_name": "Detergente Magistral Grande 1.4L (o 2x 750ml / 3x 500ml según $/L)",
+      "ean": "7790990003053",
+      "search_query": "detergente magistral 1,4",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Magistral"
+      ],
+      "acceptable_brands": [
+        "Magistral",
+        "Cif",
+        "Ala"
+      ],
+      "must_contain": [
+        "detergente"
+      ],
+      "exclude_terms": [
+        "250",
+        "300",
+        "300ml",
+        "300 ml",
+        "450",
+        "450ml",
+        "450 ml",
+        "500",
+        "500ml",
+        "500 ml",
+        "Carrefour",
+        "Dia",
+        "Día",
+        "Coto",
+        "Great Value",
+        "Check",
+        "Heroe",
+        "Héroe",
+        "Duft",
+        "Zorro",
+        "Odex",
+        "Finish",
+        "Woolite",
+        "Ropa",
+        "Pastillas",
+        "Tabletas"
+      ],
+      "aliases": [
+        "detergente",
+        "detergente magistral",
+        "detergente magistral 1.4l",
+        "detergente magistral grande",
+        "magistral"
+      ],
+      "decision_notes": "Priorizar Detergente Magistral Grande 1.4L (EAN 7790990003053). Si comprando botellas chicas/medianas de Magistral (ej. 2x 750ml = 1.5L o 3x 500ml = 1.5L) se llega a la misma cantidad por igual o menor precio ($/L), elegir las botellas chicas. Como segundas marcas solo Cif o Ala; NUNCA marcas propias del supermercado."
+    },
+    "fideos_spaghetti_500g": {
+      "canonical_name": "Fideos Spaghetti / Tallarín 500g (Lucchetti / Matarazzo)",
+      "ean": "7790070336385,7790070336309",
+      "search_query": "spaghetti 500g",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "Lucchetti",
+        "Matarazzo",
+        "Don Vicente"
+      ],
+      "acceptable_brands": [
+        "Lucchetti",
+        "Matarazzo",
+        "Don Vicente",
+        "Terrabusi",
+        "Knorr",
+        "Arcor"
+      ],
+      "must_contain": [
+        "500"
+      ],
+      "exclude_terms": [
+        "integral",
+        "integrales",
+        "sin tacc",
+        "libre de gluten",
+        "arroz",
+        "maiz",
+        "espinaca",
+        "morron"
+      ],
+      "aliases": [
+        "spaghetti",
+        "spaghetti 500g",
+        "spaguetti",
+        "tallarin",
+        "tallarines",
+        "spaghetti lucchetti",
+        "spaghetti matarazzo"
+      ],
+      "decision_notes": "Fideos largos Spaghetti / Tallarín de sémola 500g. En primeras marcas priorizar Lucchetti N°7 (EAN 7790070336385) o Matarazzo N°3 (EAN 7790070336309); en segundas marcas Terrabusi/Knorr."
+    },
+    "yogur_natural_tregar_140g": {
+      "canonical_name": "Yogur Entero Sabor Natural Tregar 140g",
+      "ean": "7793913013689,7793913002423",
+      "search_query": "yogur entero natural tregar 140",
+      "tier_policy": "strict",
+      "preferred_brands": [
+        "Tregar"
+      ],
+      "acceptable_brands": [
+        "Tregar"
+      ],
+      "must_contain": [
+        "natural",
+        "tregar"
+      ],
+      "exclude_terms": [
+        "frutilla",
+        "vainilla",
+        "durazno",
+        "anana",
+        "ananá",
+        "arandano",
+        "arándano",
+        "bebible",
+        "sachet",
+        "cereal",
+        "granola"
+      ],
+      "aliases": [
+        "yogur",
+        "yogurt",
+        "yogur natural",
+        "yogur tregar",
+        "yogur natural tregar",
+        "yogur entero natural tregar 140g",
+        "yogur para yogurtera"
+      ],
+      "decision_notes": "Yogur entero sabor natural Tregar 140g sin endulzar ni saborizantes (ideal consumo directo o fermento base). EAN 7793913013689, SKU Coto 00572521."
+    },
+    "tabletas_mosquitos": {
+      "canonical_name": "Tabletas Insecticidas Mosquitos Caja Grande x24 u. (Fuyí / Raid)",
+      "ean": "7790520025845,7790520155450,7790520995360",
+      "search_query": "tabletas insecticidas 24",
+      "tier_policy": "strict",
+      "preferred_brands": [
+        "Fuyi",
+        "Fuyí",
+        "Raid"
+      ],
+      "acceptable_brands": [
+        "Fuyi",
+        "Fuyí",
+        "Raid"
+      ],
+      "must_contain": [
+        "tabletas",
+        "24"
+      ],
+      "exclude_terms": [
+        "12un",
+        "12 u",
+        "12 uni",
+        "x12",
+        "x 12",
+        "espiral",
+        "espirales",
+        "aparato",
+        "liquido",
+        "líquido",
+        "aerosol",
+        "pato",
+        "chocolate",
+        "lavavajillas",
+        "finish",
+        "dia",
+        "día",
+        "carrefour",
+        "coto",
+        "check"
+      ],
+      "aliases": [
+        "tabletas mosquitos",
+        "tabletas insecticidas",
+        "tabletas para mosquitos",
+        "tabletas raid",
+        "tabletas fuyi",
+        "pastillas para mosquitos",
+        "tabletas insecticidas para mosquitos"
+      ],
+      "decision_notes": "Únicamente marcas Raid o Fuyí (repuesto de tabletas x12 o x24, nunca espirales ni marcas blancas). Si el precio por tableta de la caja x24 es menor que la de x12, priorizar x24."
+    },
+    "leche_polvo_serenisima_400g": {
+      "canonical_name": "Leche en Polvo La Serenísima 400g",
+      "ean": "7790742336903,7790742337009",
+      "search_query": "polvo la serenisima 400",
+      "tier_policy": "flexible_brands",
+      "preferred_brands": [
+        "La Serenísima",
+        "La Serenisima"
+      ],
+      "acceptable_brands": [
+        "La Serenísima",
+        "La Serenisima",
+        "Ilolay",
+        "Milkaut",
+        "Nido",
+        "Purísima",
+        "Purisima"
+      ],
+      "must_contain": [
+        "polvo",
+        "400"
+      ],
+      "exclude_terms": [
+        "dulce",
+        "dulce de leche",
+        "colonial",
+        "repostero",
+        "200g",
+        "800g"
+      ],
+      "aliases": [
+        "polvo la serenisima 400g",
+        "leche en polvo",
+        "polvo serenisima 400g"
+      ],
+      "decision_notes": "Leche en polvo entera/descremada caja o bolsa 400g. Excluir estrictamente dulce de leche."
+    }
+  }
+}

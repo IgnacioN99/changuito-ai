@@ -1,0 +1,38 @@
+{
+  "name": "super-optimizer",
+  "version": "2.4.0",
+  "description": "Agente y Optimizador de Compras Multi-Supermercado para Argentina en Node.js (Coto, Carrefour, Día, MásOnline, Disco + Mayoristas, 0 dependencias externas)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "argentina",
+    "supermercados",
+    "vtex",
+    "ean-13",
+    "ai-agent",
+    "claude-code",
+    "antigravity",
+    "mcp"
+  ],
+  "scripts": {
+    "setup": "node scripts/super_cli.mjs setup",
+    "compare": "node scripts/super_cli.mjs compare --file context/lista_actual.md",
+    "web": "node scripts/super_cli.mjs web",
+    "promos": "node scripts/super_cli.mjs promos",
+    "dias": "node scripts/super_cli.mjs dias",
+    "schedule": "node scripts/super_cli.mjs dias",
+    "purchase": "node scripts/super_cli.mjs purchase",
+    "consumption": "node scripts/super_cli.mjs consumption",
+    "drift": "node scripts/super_cli.mjs drift",
+    "prime": "node scripts/super_cli.mjs prime",
+    "remember": "node scripts/super_cli.mjs remember",
+    "prefer": "node scripts/super_cli.mjs prefer",
+    "learn": "node scripts/super_cli.mjs learn",
+    "history": "node scripts/super_cli.mjs history",
+    "doctor": "node scripts/super_doctor.mjs",
+    "sync": "node scripts/dev/sync_claude_assets.mjs"
+  }
+}
