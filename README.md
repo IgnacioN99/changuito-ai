@@ -1,4 +1,4 @@
-# 🛒 SuperOptimizer Argentina (`super`)
+# 🛒 Changuito AI — Optimizador de Compras para Argentina
 
 Agente, skill y panel web interactivo en **Node.js (v20+, 0 dependencias externas)** para optimizar compras de supermercado en **Argentina** sin necesidad de login ni scraping con navegador pesado.
 

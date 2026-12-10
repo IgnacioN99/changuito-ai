@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SuperOptimizer — Compras Inteligentes</title>
+  <title>Changuito AI — Compras Inteligentes</title>
   <script>
     (function () {
       try {
@@ -21,7 +21,7 @@
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">🛒</div>
         <div>
-          <h1>SuperOptimizer <span class="badge-city" id="cityBadge">Argentina</span></h1>
+          <h1>Changuito AI <span class="badge-city" id="cityBadge">Argentina</span></h1>
           <p class="subtitle" id="lastUpdatedText">Cargando última cotización...</p>
         </div>
       </div>
@@ -69,8 +69,12 @@
       <div class="editor-body">
         <textarea id="listTextarea" rows="6" placeholder="2x Pan salvado&#10;4x Salchichas&#10;6x Leche"></textarea>
         <div class="editor-actions">
+          <label class="muted" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:0.86rem">
+            <input type="checkbox" id="includeVitalCheckbox">
+            <span>📦 Incluir Mayorista Vital (bulto online)</span>
+          </label>
           <span id="compareStatus" class="status-text"></span>
-          <button type="button" id="runCompareBtn" class="btn btn-primary">🔍 Cotizar en los 5 Súpers</button>
+          <button type="button" id="runCompareBtn" class="btn btn-primary">🔍 Cotizar en vivo</button>
         </div>
       </div>
     </section>

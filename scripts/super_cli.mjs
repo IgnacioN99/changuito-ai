@@ -93,7 +93,13 @@ export const CART_REDIRECT_SUPPORT = {
     supported: false,
     mode: "assisted_links",
     baseUrl: "https://www.cotodigital.com.ar",
-    note: "Coto Digital usa sesión Oracle ATG con Google reCAPTCHA en el login y no admite armado de carrito por URL pública. Usá los links directos por producto.",
+    note: "Coto Digital soporta carga server-side 1-clic configurando COTO_USER y COTO_PASS en .env, o links asistidos por producto.",
+  },
+  vital: {
+    supported: false,
+    mode: "assisted_links",
+    baseUrl: "https://tiendaonline.vital.com.ar",
+    note: "Tienda Online Mayorista Vital cotiza precio unitario por bulto cerrado (ver UxB en cada producto) y requiere cuenta Vital para comprar online.",
   },
 };
 
@@ -176,6 +182,8 @@ export function buildVtexCartBatches(storeKey, items) {
 }
 
 export const ALL_STORES = ["coto", "carrefour", "dia", "masonline", "disco"];
+export const WHOLESALE_STORES = ["vital"];
+export const SEARCHABLE_STORES = [...ALL_STORES, ...WHOLESALE_STORES];
 export const STORE_NAMES = {
   coto: "Coto Digital / Sucursal",
   carrefour: "Carrefour",
@@ -501,20 +509,145 @@ function findCotoRecords(obj) {
   return null;
 }
 
+const COTO_CONSTRUCTOR_BASE = "https://ac.cnstrc.com";
+const COTO_CONSTRUCTOR_KEY = "key_r6xzz4IAoTWcipni";
+
+function normalizeCotoBranchId(rawBranch) {
+  const clean = String(rawBranch || "").trim();
+  if (!clean) return "";
+  return /^\d+$/.test(clean) ? clean.padStart(3, "0") : clean;
+}
+
+export async function searchCotoConstructor({ query = "", ean = "", limit = 8, branchId = "" } = {}) {
+  const term = String(ean || query || "").trim();
+  if (!term) return [];
+  const normBranch = normalizeCotoBranchId(
+    branchId || loadMediosPago()?.store_channel_preferences?.coto?.branch_id || ""
+  );
+  const params = new URLSearchParams({
+    key: COTO_CONSTRUCTOR_KEY,
+    i: "super-optimizer-cnstrc",
+    s: "1",
+    c: "ciojs-client-2.54.0",
+    num_results_per_page: String(Math.min(50, Math.max(limit, 8))),
+  });
+  const url = `${COTO_CONSTRUCTOR_BASE}/search/${encodeURIComponent(term)}?${params.toString()}`;
+  const resp = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(8000) });
+  if (!resp.ok) throw new Error(`Constructor HTTP ${resp.status}`);
+  const payload = await resp.json();
+  const rawResults = Array.isArray(payload?.response?.results) ? payload.response.results : [];
+
+  const parsed = [];
+  for (const item of rawResults) {
+    const d = item?.data || {};
+    const pean = d.product_main_ean ? String(d.product_main_ean).trim() : "";
+    if (ean && pean !== String(ean).trim()) continue;
+
+    const pname = String(d.sku_display_name || d.sku_description || item?.value || "").trim();
+    if (!pname) continue;
+
+    const priceEntries = Array.isArray(d.price) ? d.price : [];
+    const branchPriceObj =
+      (normBranch && priceEntries.find((p) => normalizeCotoBranchId(p?.store) === normBranch)) ||
+      priceEntries.find((p) => String(p?.store) === "200") ||
+      priceEntries[0] ||
+      null;
+
+    const listPrice =
+      Number(branchPriceObj?.listPrice || d.product_list_price || branchPriceObj?.formatPrice || 0) || 0;
+    let price = listPrice;
+    const promos = [];
+
+    for (const disc of Array.isArray(d.discounts) ? d.discounts : []) {
+      if (!disc || typeof disc !== "object") continue;
+      const txtDesc = String(disc.discountText || disc.takingText || "").trim();
+      const comments = String(disc.comments || "").trim();
+      if (!isPromoAllowed(`${txtDesc} ${comments}`)) continue;
+      const cleanNum = String(disc.discountPrice || "")
+        .replace(/[^0-9.,]/g, "")
+        .replace(",", ".");
+      const pVal = parseFloat(cleanNum);
+      if (!Number.isNaN(pVal) && pVal > 0 && pVal < price) {
+        price = pVal;
+      }
+      if (txtDesc) {
+        let label = price < listPrice ? `${txtDesc} ($${price.toFixed(2)})` : txtDesc;
+        if (comments) label += ` [${comments}]`;
+        promos.push(label);
+      }
+    }
+
+    if (price <= 0) continue;
+    const availList = (Array.isArray(d.store_availability) ? d.store_availability : []).map(normalizeCotoBranchId);
+    const branchAvailable = normBranch
+      ? availList.includes(normBranch) || availList.includes("200")
+      : availList.length > 0;
+
+    const [qtyNorm, unitBase] = extractUnitMeasure(pname);
+    const unitPrice = qtyNorm && qtyNorm > 0 ? Number((price / qtyNorm).toFixed(2)) : null;
+    const prodId = String(d.id || "").trim();
+    const skuId = String(d.sku_id || "").trim();
+    const rawUrl = String(d.url || "").trim();
+    const prodUrl = rawUrl
+      ? rawUrl.startsWith("http")
+        ? rawUrl
+        : `https://www.cotodigital.com.ar/sitios/cdigi/productos/${rawUrl.replace(/^\/+/, "")}`
+      : `https://www.cotodigital.com.ar/sitios/cdigi/browse?Ntt=${encodeURIComponent(pname)}`;
+
+    parsed.push({
+      store: "coto",
+      store_name: "Coto Digital",
+      name: pname,
+      brand: String(d.product_brand || "").trim(),
+      ean: pean,
+      sku: skuId || prodId,
+      product_id: prodId,
+      price,
+      list_price: listPrice,
+      unit_price: unitPrice,
+      unit_base: unitBase,
+      promos,
+      stock: branchAvailable ? 100 : 0,
+      branch_available: branchAvailable,
+      available_branches_count: availList.length,
+      weighable: Boolean(d.product_weighable),
+      image_url: String(d.product_medium_image_url || d.image_url || d.product_large_image_url || "").trim(),
+      url: prodUrl,
+    });
+  }
+
+  return parsed.filter((p) => p.stock > 0).slice(0, limit);
+}
+
 export async function searchCoto({ query = "", ean = "", limit = 8 } = {}) {
   const url = ean
     ? `https://www.cotodigital.com.ar/sitios/cdigi/browse?_dyncharset=utf-8&Ntk=product.eanPrincipal&Ntt=${encodeURIComponent(ean)}&format=json`
     : `https://www.cotodigital.com.ar/sitios/cdigi/browse?_dyncharset=utf-8&Ntt=${encodeURIComponent(query)}&format=json`;
 
-  let data = null;
-  try {
-    const resp = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(12000) });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    data = await resp.json();
-  } catch (err) {
-    return [{ store: "coto", error: String(err.message || err) }];
+  const [endecaOutcome, cnstrcOutcome] = await Promise.allSettled([
+    (async () => {
+      const resp = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(12000) });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.json();
+    })(),
+    searchCotoConstructor({ query, ean, limit: Math.max(limit, 12) }),
+  ]);
+
+  const cnstrcList = cnstrcOutcome.status === "fulfilled" ? cnstrcOutcome.value : [];
+  const cnstrcBySku = new Map();
+  const cnstrcByEan = new Map();
+  for (const c of cnstrcList) {
+    if (c.sku) cnstrcBySku.set(c.sku, c);
+    if (c.product_id) cnstrcBySku.set(c.product_id, c);
+    if (c.ean) cnstrcByEan.set(c.ean, c);
   }
 
+  if (endecaOutcome.status === "rejected") {
+    if (cnstrcList.length > 0) return cnstrcList.slice(0, limit);
+    return [{ store: "coto", error: String(endecaOutcome.reason?.message || endecaOutcome.reason) }];
+  }
+
+  const data = endecaOutcome.value;
   const records = findCotoRecords(data) || [];
   const results = [];
   for (const rec of records.slice(0, limit)) {
@@ -524,9 +657,12 @@ export async function searchCoto({ query = "", ean = "", limit = 8 } = {}) {
     if (!pname) continue;
 
     const brand = String(attrs["product.MARCA"]?.[0] || attrs["product.brand"]?.[0] || "").trim();
-    const pean = String(attrs["product.eanPrincipal"]?.[0] || "").trim();
+    let pean = String(attrs["product.eanPrincipal"]?.[0] || "").trim();
     const prodId = String(attrs["product.repositoryId"]?.[0] || "").trim();
     const skuId = String(attrs["sku.repositoryId"]?.[0] || "").trim();
+    const cnMatch = cnstrcBySku.get(skuId) || cnstrcBySku.get(prodId) || (pean ? cnstrcByEan.get(pean) : null);
+    if (!pean && cnMatch?.ean) pean = cnMatch.ean;
+
     const listPrice = parseFloat(attrs["sku.activePrice"]?.[0] || "0") || 0;
     let price = listPrice;
     const promos = [];
@@ -561,13 +697,18 @@ export async function searchCoto({ query = "", ean = "", limit = 8 } = {}) {
     const prodUrl = recState
       ? `https://www.cotodigital.com.ar/sitios/cdigi/productos${recState.replace("?format=json", "")}`
       : `https://www.cotodigital.com.ar/sitios/cdigi/browse?Ntt=${encodeURIComponent(pname)}`;
-    const imageUrl = String(attrs["product.mediumImage.url"]?.[0] || attrs["product.largeImage.url"]?.[0] || "").trim();
+    const imageUrl = String(
+      attrs["product.mediumImage.url"]?.[0] ||
+        attrs["product.largeImage.url"]?.[0] ||
+        cnMatch?.image_url ||
+        ""
+    ).trim();
 
     results.push({
       store: "coto",
       store_name: "Coto Digital",
       name: pname,
-      brand,
+      brand: brand || cnMatch?.brand || "",
       ean: pean,
       sku: skuId || prodId,
       product_id: prodId,
@@ -576,16 +717,137 @@ export async function searchCoto({ query = "", ean = "", limit = 8 } = {}) {
       unit_price: unitPrice,
       unit_base: unitBase,
       promos,
-      stock: 100,
+      stock: cnMatch && cnMatch.branch_available === false ? 0 : 100,
+      ...(cnMatch
+        ? {
+            branch_available: cnMatch.branch_available,
+            available_branches_count: cnMatch.available_branches_count,
+            weighable: cnMatch.weighable,
+          }
+        : {}),
       image_url: imageUrl,
       url: prodUrl,
     });
   }
+
+  const inStockResults = results.filter((r) => r.stock > 0);
+  if (inStockResults.length > 0) return inStockResults;
+  if (results.length > 0) return results;
+  return cnstrcList.slice(0, limit);
+}
+
+export async function searchVital({ query = "", ean = "", limit = 8 } = {}) {
+  const base = "https://tiendaonline.vital.com.ar";
+  const term = String(ean || query || "").trim();
+  if (!term) return [];
+
+  const params = new URLSearchParams({
+    query: term,
+    count: String(Math.min(50, Math.max(limit * 2, 8))),
+    page: "1",
+  });
+  const url = `${base}/api/io/_v/api/intelligent-search/product_search?${params.toString()}`;
+
+  let data = null;
+  try {
+    const resp = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(12000) });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    data = await resp.json();
+  } catch (err) {
+    return [{ store: "vital", error: String(err.message || err) }];
+  }
+
+  const rawProducts = Array.isArray(data?.products) ? data.products : [];
+  const results = [];
+
+  for (const prod of rawProducts) {
+    if (results.length >= limit) break;
+    const item = prod?.items?.[0];
+    if (!item) continue;
+
+    const itemEan = String(item.ean || "").trim();
+    const multiEansProp =
+      (Array.isArray(prod.properties)
+        ? prod.properties.find((p) => p?.name === "MultipleEan")?.values
+        : null) || [];
+    const matchesExactEan =
+      !ean ||
+      itemEan === String(ean).trim() ||
+      multiEansProp.some((v) => String(v || "").includes(`:${String(ean).trim()}--`));
+    if (!matchesExactEan) continue;
+
+    const seller =
+      (Array.isArray(item.sellers)
+        ? item.sellers.find(
+            (s) =>
+              Number(s?.commertialOffer?.AvailableQuantity || 0) > 0 &&
+              Number(s?.commertialOffer?.Price || 0) > 0
+          ) || item.sellers[0]
+        : null) || null;
+    const offer = seller?.commertialOffer;
+    if (!seller || !offer) continue;
+
+    const stock = Number(offer.AvailableQuantity || 0);
+    const price = Number(offer.Price || 0);
+    let listPrice = Number(offer.ListPrice || price);
+    if (listPrice > price * 10 || listPrice < price) listPrice = price;
+    if (price <= 0 || stock <= 0) continue;
+
+    const multiplier = Math.max(1, Number(item.unitMultiplier || 1));
+    const packPrice = Number((price * multiplier).toFixed(2));
+    const teasers = offer.Teasers || offer.PromotionTeasers || [];
+    const promoNames = [];
+    for (const t of teasers) {
+      const tname = t?.name || t?.["<Name>k__BackingField"];
+      if (tname && isPromoAllowed(tname)) promoNames.push(tname);
+    }
+    if (listPrice > price * 1.01 && promoNames.length === 0) {
+      const pct = Math.round((1.0 - price / listPrice) * 100);
+      promoNames.push(`${pct}% OFF`);
+    }
+    if (multiplier > 1) {
+      promoNames.push(`Bulto x${multiplier} u. ($${fmtMoney(packPrice)} bulto)`);
+    }
+
+    const pname = String(prod.productName || item.nameComplete || "").trim();
+    if (!pname) continue;
+    const [qtyNorm, unitBase] = extractUnitMeasure(pname);
+    const unitPrice = qtyNorm && qtyNorm > 0 ? Number((price / qtyNorm).toFixed(2)) : null;
+    const imageUrl = String(item?.images?.[0]?.imageUrl || "").trim();
+    const rawLink = String(prod.link || "").trim();
+    const prodUrl = rawLink
+      ? rawLink.startsWith("http")
+        ? rawLink
+        : `${base}${rawLink.startsWith("/") ? "" : "/"}${rawLink}`
+      : `${base}/${prod.linkText || ""}/p`;
+
+    results.push({
+      store: "vital",
+      store_name: "Mayorista Vital",
+      name: pname,
+      brand: String(prod.brand || "").trim(),
+      ean: itemEan || (ean ? String(ean).trim() : ""),
+      sku: String(item.itemId || ""),
+      seller_id: String(seller.sellerId || "1"),
+      price,
+      list_price: listPrice,
+      unit_price: unitPrice,
+      unit_base: unitBase,
+      pack_multiplier: multiplier,
+      pack_price: packPrice,
+      promos: promoNames,
+      stock,
+      image_url: imageUrl,
+      url: prodUrl,
+    });
+  }
+
   return results;
 }
 
 export async function searchSingleStore(storeKey, { query = "", ean = "", limit = 8 } = {}) {
   if (storeKey === "coto") return searchCoto({ query, ean, limit });
+  if (storeKey === "vital") return searchVital({ query, ean, limit });
   if (VTEX_STORES[storeKey]) return searchVtex(storeKey, { query, ean, limit });
   return [{ store: storeKey, error: `Supermercado desconocido: ${storeKey}` }];
 }
@@ -1855,7 +2117,9 @@ async function main() {
   if (sub === "search") {
     const query = rest[0] || "";
     const storesStr = getFlag(rest, "--stores");
-    const stores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const includeVital = hasFlag(rest, "--vital") || hasFlag(rest, "--mayorista") || hasFlag(rest, "--all");
+    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const stores = includeVital && !baseStores.includes("vital") ? [...baseStores, "vital"] : baseStores;
     const limit = parseInt(getFlag(rest, "--limit", "6"), 10);
     const res = await searchAllStores({ query, stores, limit });
     if (hasFlag(rest, "--json")) {
@@ -1883,7 +2147,7 @@ async function main() {
   if (sub === "ean") {
     const ean = rest[0] || "";
     const storesStr = getFlag(rest, "--stores");
-    const stores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const stores = storesStr ? storesStr.split(",").map((s) => s.trim()) : SEARCHABLE_STORES;
     const res = await searchAllStores({ ean, stores, limit: 3 });
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(res, null, 2));
@@ -1905,7 +2169,9 @@ async function main() {
 
   if (sub === "compare") {
     const storesStr = getFlag(rest, "--stores");
-    const stores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const includeVital = hasFlag(rest, "--vital") || hasFlag(rest, "--mayorista");
+    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const stores = includeVital && !baseStores.includes("vital") ? [...baseStores, "vital"] : baseStores;
     const itemsStr = getFlag(rest, "--items");
     const fileStr = getFlag(rest, "--file", path.join(CONTEXT_DIR, "lista_actual.md"));
     let rawItems = [];
@@ -2621,6 +2887,153 @@ async function main() {
     return;
   }
 
+  if (sub === "coto") {
+    const action = (rest[0] || "status").toLowerCase();
+    const asJson = hasFlag(rest, "--json");
+    const {
+      hasCotoCredentials,
+      getCotoCart,
+      clearCotoCart,
+      getCotoDeliverySlots,
+      listCotoPickupBranches,
+      setCotoPickupBranch,
+      validateCotoPreCheckout,
+    } = await import("./coto_cart.mjs");
+
+    if (action === "status") {
+      const configured = hasCotoCredentials(BASE_DIR);
+      const out = { ok: true, configured, env_file: path.join(BASE_DIR, ".env") };
+      if (asJson) {
+        console.log(JSON.stringify(out, null, 2));
+      } else {
+        console.log(
+          configured
+            ? "✅ Credenciales de Coto Digital configuradas en .env (listas para carrito, cupos y pickup)."
+            : "⚠️ Faltan COTO_USER y COTO_PASS en .env (ver .env.example)."
+        );
+      }
+      return;
+    }
+
+    if (action === "cart") {
+      const cart = await getCotoCart({ baseDir: BASE_DIR });
+      if (asJson) {
+        console.log(JSON.stringify(cart, null, 2));
+        return;
+      }
+      const addrLabel = cart.selected_address
+        ? ` | Localidad: ${cart.selected_address.locality || "-"} (Suc. #${cart.selected_address.branch_id || "-"})`
+        : "";
+      console.log(
+        `\n=== 🛒 Carrito Actual en Coto Digital (${cart.total_items} ítems | Total: $${fmtMoney(cart.total_amount, 2)}${addrLabel}) ===\n`
+      );
+      if (cart.items.length === 0) {
+        console.log("  (Carrito vacío)");
+      } else {
+        for (const it of cart.items) {
+          console.log(
+            `  - ${it.quantity}x ${it.name} [${it.sku_id}] -> $${fmtMoney(it.amount, 2)} ($${fmtMoney(it.unit_price, 2)} c/u)`
+          );
+        }
+      }
+      console.log(`\n🔗 Abrir carrito: ${cart.cart_url}`);
+      return;
+    }
+
+    if (action === "clear") {
+      const res = await clearCotoCart({ baseDir: BASE_DIR });
+      if (asJson) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(
+          res.ok
+            ? `✅ Carrito de Coto vaciado (ítems restantes: ${res.cart.total_items}).`
+            : "⚠️ No se pudo vaciar el carrito de Coto."
+        );
+      }
+      return;
+    }
+
+    if (action === "slots" || action === "cupos") {
+      const addressId = getFlag(rest, "--address", null);
+      const info = await getCotoDeliverySlots({ addressId, baseDir: BASE_DIR });
+      if (asJson) {
+        console.log(JSON.stringify(info, null, 2));
+        return;
+      }
+      const addr = info.active_address;
+      console.log(
+        `\n=== 🚚 Cupos de Envío en Coto Digital — ${addr?.locality || "Domicilio"} (ID: ${info.selected_address_id || "-"}, Sucursal asignada: #${addr?.branch_id || "-"}) ===\n`
+      );
+      for (const grp of [info.almacen_slots, info.cd_slots].filter(Boolean)) {
+        console.log(`📦 ${grp.title} (${grp.available_slots_count} franjas disponibles):`);
+        for (const d of grp.days) {
+          const bandsStr = d.bands
+            .map((b) =>
+              b.available
+                ? `🟢 ${b.band} (${b.quota} cupos${b.low_quota_warning ? " ⚠️ últimos" : ""})`
+                : `🔴 ${b.band} (agotado)`
+            )
+            .join(" | ");
+          console.log(`  - ${d.day}: ${bandsStr}`);
+        }
+        console.log("");
+      }
+      return;
+    }
+
+    if (action === "pickup" || action === "sucursales") {
+      const q = getFlag(rest, "--query", rest[1] && !rest[1].startsWith("--") ? rest[1] : "");
+      const limit = parseInt(getFlag(rest, "--limit", "20"), 10) || 20;
+      const res = await listCotoPickupBranches({ query: q, limit, baseDir: BASE_DIR });
+      if (asJson) {
+        console.log(JSON.stringify(res, null, 2));
+        return;
+      }
+      console.log(
+        `\n=== 🏪 Sucursales Coto Pickup (${res.matched_count}/${res.total_branches} coincidencias${q ? ` para '${q}'` : ""}) ===\n`
+      );
+      for (const b of res.branches) {
+        console.log(
+          `  - [#${b.id_suc}] ${b.name} (${b.format}) — ${b.address}, ${b.locality} | ${b.delivery_hours}`
+        );
+      }
+      return;
+    }
+
+    if (action === "set-pickup") {
+      const branchId = rest[1] || getFlag(rest, "--branch", "");
+      const res = await setCotoPickupBranch({ branchId, baseDir: BASE_DIR });
+      if (asJson) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(
+          res.ok
+            ? `✅ Sucursal Pickup #${res.branch_id} seleccionada en Coto Digital.`
+            : `⚠️ No se pudo seleccionar la sucursal #${res.branch_id}: ${res.message || "Error"}`
+        );
+      }
+      return;
+    }
+
+    if (action === "validate" || action === "precheckout") {
+      const res = await validateCotoPreCheckout({ baseDir: BASE_DIR });
+      if (asJson) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        console.log(
+          `${res.ok ? "✅" : "⚠️"} Pre-Checkout Coto: ${res.message} | Carrito: ${res.cart.total_items} ítems ($${fmtMoney(res.cart.total_amount, 2)})`
+        );
+      }
+      return;
+    }
+
+    console.log(
+      "Uso: node scripts/super_cli.mjs coto <status|cart|slots|pickup [filtro]|set-pickup <idSuc>|validate|clear> [--json]"
+    );
+    return;
+  }
+
   if (sub === "web" || sub === "ui") {
     const port = parseInt(getFlag(rest, "--port", process.env.PORT || "3456"), 10) || 3456;
     const { startWebServer } = await import("./web_server.mjs");
@@ -2629,7 +3042,7 @@ async function main() {
   }
 
   console.log(
-    "Uso: node scripts/super_cli.mjs <search|ean|compare|web|dias|promo-card|promo-day|prefer|learn|remember|prime|history|promos|purchase|consumption|drift|list> [opciones]"
+    "Uso: node scripts/super_cli.mjs <search|ean|compare|coto|web|dias|promo-card|promo-day|prefer|learn|remember|prime|history|promos|purchase|consumption|drift|list> [opciones]"
   );
 }
 

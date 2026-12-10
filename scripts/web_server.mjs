@@ -16,6 +16,7 @@ import {
   CONFIRMED_CART_PATH,
   LATEST_COMP_PATH,
   LISTA_ACTUAL_PATH,
+  SEARCHABLE_STORES,
   STORE_NAMES,
   buildVtexCartBatches,
   buildVtexCartUrl,
@@ -25,7 +26,16 @@ import {
   loadMediosPago,
 } from "./super_cli.mjs";
 import { atomicWriteJson } from "./utils/atomic_writer.mjs";
-import { COTO_CART_URL, hasCotoCredentials, syncCotoCart } from "./coto_cart.mjs";
+import {
+  COTO_CART_URL,
+  getCotoCart,
+  getCotoDeliverySlots,
+  hasCotoCredentials,
+  listCotoPickupBranches,
+  setCotoPickupBranch,
+  syncCotoCart,
+  validateCotoPreCheckout,
+} from "./coto_cart.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.join(BASE_DIR, "web");
@@ -63,7 +73,7 @@ function readListaActualLines() {
 function buildStoreMeta(mp) {
   const memberships = mp?.owned_memberships || [];
   const meta = {};
-  for (const st of ALL_STORES) {
+  for (const st of SEARCHABLE_STORES) {
     const redirectInfo = CART_REDIRECT_SUPPORT[st] || {
       supported: false,
       mode: "assisted_links",
@@ -165,7 +175,7 @@ export function createWebHandler() {
           return;
         }
         const stores = Array.isArray(body.stores) && body.stores.length > 0
-          ? body.stores.filter((s) => ALL_STORES.includes(s))
+          ? body.stores.filter((s) => SEARCHABLE_STORES.includes(s))
           : ALL_STORES;
 
         if (body.saveToListaActual !== false) {
@@ -246,6 +256,85 @@ export function createWebHandler() {
         sendJson(res, statusCode, {
           ok: false,
           code: err?.code || "COTO_SYNC_ERROR",
+          error: String(err?.message || err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/coto/cart") {
+      try {
+        const result = await getCotoCart({ baseDir: BASE_DIR });
+        sendJson(res, 200, result);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        sendJson(res, statusCode, {
+          ok: false,
+          code: err?.code || "COTO_CART_ERROR",
+          error: String(err?.message || err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/coto/slots") {
+      try {
+        const addressId = urlObj.searchParams.get("addressId") || null;
+        const result = await getCotoDeliverySlots({ addressId, baseDir: BASE_DIR });
+        sendJson(res, 200, result);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        sendJson(res, statusCode, {
+          ok: false,
+          code: err?.code || "COTO_SLOTS_ERROR",
+          error: String(err?.message || err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/coto/pickup") {
+      try {
+        const query = urlObj.searchParams.get("q") || "";
+        const limit = parseInt(urlObj.searchParams.get("limit") || "25", 10) || 25;
+        const result = await listCotoPickupBranches({ query, limit, baseDir: BASE_DIR });
+        sendJson(res, 200, result);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        sendJson(res, statusCode, {
+          ok: false,
+          code: err?.code || "COTO_PICKUP_ERROR",
+          error: String(err?.message || err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/coto/set-pickup") {
+      try {
+        const body = await readBodyJson(req);
+        const result = await setCotoPickupBranch({ branchId: body.branchId, baseDir: BASE_DIR });
+        sendJson(res, 200, result);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        sendJson(res, statusCode, {
+          ok: false,
+          code: err?.code || "COTO_SET_PICKUP_ERROR",
+          error: String(err?.message || err),
+        });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/coto/validate") {
+      try {
+        const result = await validateCotoPreCheckout({ baseDir: BASE_DIR });
+        sendJson(res, 200, result);
+      } catch (err) {
+        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+        sendJson(res, statusCode, {
+          ok: false,
+          code: err?.code || "COTO_VALIDATE_ERROR",
           error: String(err?.message || err),
         });
       }
@@ -391,7 +480,7 @@ export async function startWebServer({ port = 3456, host = "127.0.0.1" } = {}) {
       reject(err);
     });
     server.listen(port, host, () => {
-      console.log(`🌐 SuperOptimizer Web activo en http://${host}:${port}`);
+      console.log(`🌐 Changuito AI Web activo en http://${host}:${port}`);
       resolve(server);
     });
   });

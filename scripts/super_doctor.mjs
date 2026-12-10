@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Pre-Flight Doctor para SuperOptimizer en Node.js.
+ * Pre-Flight Doctor para Changuito AI en Node.js.
  * Verifica:
  * 1. Sincronización .agents/ <-> .claude/
  * 2. Integridad de context/catalogo_canonico.json y context/preferencias.md
@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { syncAgents, syncSkills } from "./dev/sync_claude_assets.mjs";
-import { ALL_STORES, STORE_NAMES, ensureBootstrapContext, searchSingleStore } from "./super_cli.mjs";
+import { SEARCHABLE_STORES, STORE_NAMES, ensureBootstrapContext, searchSingleStore } from "./super_cli.mjs";
 import { activeLessons, readRawRecords } from "./utils/lessons.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -62,9 +62,9 @@ async function main() {
     console.log("⚠️ [4/5] Archivo context/medios_pago.json no encontrado");
   }
 
-  // 5. Check Conectividad en Vivo a los 5 Supermercados en paralelo
+  // 5. Check Conectividad en Vivo a los 5 Supermercados + Mayorista Vital
   console.log("\n🌐 [5/5] Probando conectores de catálogo en tiempo real (EAN 7790742363107)...");
-  for (const st of ALL_STORES) {
+  for (const st of SEARCHABLE_STORES) {
     const t0 = performance.now();
     const r = await searchSingleStore(st, { ean: "7790742363107", limit: 1 });
     const dtMs = Math.round(performance.now() - t0);

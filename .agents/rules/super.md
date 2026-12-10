@@ -3,7 +3,7 @@ trigger: always_on
 description: Invariantes operativos, Fast-Path de ejecución cero lecturas redundantes y protocolo de memoria para el optimizador de supermercados en Node.js.
 ---
 
-# Reglas Operativas Siempre Activas (`super` — Node.js)
+# Reglas Operativas Siempre Activas (`changuito-ai` — Node.js)
 
 ## 1. Fast-Path Invariant (Zero Redundant File Reads)
 Cuando el usuario pida buscar productos, comparar la lista de compras, consultar el historial o recordar una regla:

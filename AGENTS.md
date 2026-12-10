@@ -1,4 +1,4 @@
-# Agente Optimizador de Compras Multi-Supermercado (`super` v2.4 — Node.js, Sin Login)
+# Agente Optimizador de Compras Multi-Supermercado (`changuito-ai` v2.4 — Node.js, Sin Login)
 
 Este workspace contiene el agente, subagentes y la skill `supermercados` en **Node.js (v20+, 0 dependencias externas)** para normalizar listas de compras informales, consultar precios/promociones en tiempo real **sin necesidad de login** entre **Coto Digital, Carrefour, Día Online, MásOnline y Disco** (más folletos mayoristas de **Vital**, **Nini** y **Maxiconsumo**), aprender tus preferencias de marca, medios de pago y **consumos habituales post-compra**, y devolverte **la lista optimizada por supermercado + el cálculo teórico de cuánto queda (Góndola vs Neto con Reintegro)** para que armes la compra.
 

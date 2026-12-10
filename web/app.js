@@ -1,4 +1,16 @@
-const STORES = ["coto", "carrefour", "dia", "masonline", "disco"];
+const DEFAULT_STORES = ["coto", "carrefour", "dia", "masonline", "disco"];
+
+function getActiveStores() {
+  const compStores = Object.keys(state.raw?.comparison?.store_totals || {});
+  if (compStores.length > 0) {
+    const ordered = DEFAULT_STORES.filter((s) => compStores.includes(s));
+    for (const extra of compStores) {
+      if (!ordered.includes(extra)) ordered.push(extra);
+    }
+    return ordered;
+  }
+  return DEFAULT_STORES;
+}
 
 const POLICY_PLAIN = {
   strict: "Solo tu marca",
@@ -946,8 +958,9 @@ function computeBestPlans(dayKeyOverride = state.dayKey, useOverride = true) {
     return a.totalFinal < b.totalFinal;
   };
 
-  const eligibleStores = STORES.filter((st) => isStoreAllowedInShippingMode(st));
-  const poolStores = eligibleStores.length > 0 ? eligibleStores : STORES;
+  const activeStoresList = getActiveStores();
+  const eligibleStores = activeStoresList.filter((st) => isStoreAllowedInShippingMode(st));
+  const poolStores = eligibleStores.length > 0 ? eligibleStores : activeStoresList;
 
   // Precompute pricing per row/store and full-store promo options for 2-store post-promo optimization
   const rowStoreData = rows.map((r, idx) => {
@@ -1879,7 +1892,7 @@ function renderBestDaysPanel(activePlan) {
             </div>
             ${
               (() => {
-                const excludedNoDelivery = STORES.filter((st) => state.shippingMode === "delivery" && !isDeliverySupported(st));
+                const excludedNoDelivery = getActiveStores().filter((st) => state.shippingMode === "delivery" && !isDeliverySupported(st));
                 if (excludedNoDelivery.length === 0) return "";
                 const names = excludedNoDelivery.map((st) => {
                   const br = state.raw?.medios_pago?.store_channel_preferences?.[st]?.branch_name;
@@ -2103,7 +2116,7 @@ function rowMatchesSearch(row, q) {
   const req = row.requested || {};
   const baseHay = `${req.display_name || ""} ${req.raw || ""} ${req.canonical_key || ""}`.toLowerCase();
   if (baseHay.includes(q)) return true;
-  for (const st of STORES) {
+  for (const st of getActiveStores()) {
     for (const cand of [row.stores?.[st], row.savings_stores?.[st]]) {
       if (!cand) continue;
       const candHay = `${cand.name || ""} ${cand.brand || ""}`.toLowerCase();
@@ -2118,7 +2131,7 @@ function rowMatchesFilter(row, idx, filter) {
   const qty = getRowQty(idx);
   const targetEans = row.target_eans || [];
   if (filter === "promo") {
-    for (const st of STORES) {
+    for (const st of getActiveStores()) {
       if (!isStoreAllowedInShippingMode(st)) continue;
       const cand = getCandidateForRow(row, st);
       if (!cand) continue;
@@ -2130,7 +2143,7 @@ function rowMatchesFilter(row, idx, filter) {
     return false;
   }
   if (filter === "alt") {
-    for (const st of STORES) {
+    for (const st of getActiveStores()) {
       if (!isStoreAllowedInShippingMode(st)) continue;
       const cand = getCandidateForRow(row, st);
       if (!cand) continue;
@@ -2177,7 +2190,8 @@ function renderProducts(activePlan) {
       const selectedStore = activePlan?.selections?.[idx] || null;
       const selectedCand = selectedStore ? getCandidateForRow(row, selectedStore) : null;
       const selectedPricing = selectedCand ? computeEffectiveItemPricing(selectedCand, qty) : null;
-      const firstValidCand = selectedCand || STORES.map((s) => getCandidateForRow(row, s)).find(Boolean);
+      const activeStoresList = getActiveStores();
+      const firstValidCand = selectedCand || activeStoresList.map((s) => getCandidateForRow(row, s)).find(Boolean);
       const catIcon = getCategoryIcon(req.display_name || req.raw, req.canonical_key);
       const avatarHtml = renderAvatarHtml(firstValidCand?.image_url || "", catIcon, req.display_name || "");
       const policyText = POLICY_PLAIN[req.tier_policy || "unknown"] || "Flexible";
@@ -2186,7 +2200,7 @@ function renderProducts(activePlan) {
       // Find cheapest effective subtotal across stores + best volume promo suggestion
       let minSub = Infinity;
       let volSuggestion = null;
-      for (const st of STORES) {
+      for (const st of getActiveStores()) {
         if (!isStoreAllowedInShippingMode(st)) continue;
         const c = getCandidateForRow(row, st);
         if (!c) continue;
@@ -2197,7 +2211,7 @@ function renderProducts(activePlan) {
         }
       }
 
-      const chipsHtml = STORES.map((st) => {
+      const chipsHtml = getActiveStores().map((st) => {
         const storeName = state.raw?.store_meta?.[st]?.name || st;
         const cand = getCandidateForRow(row, st);
         const allowed = isStoreAllowedInShippingMode(st);
@@ -2370,7 +2384,7 @@ function findFallbackStoreForRow(rowIdx, fromStore = "dia") {
   if (!row) return null;
   const qty = getRowQty(rowIdx);
   let best = null;
-  for (const st of STORES) {
+  for (const st of getActiveStores()) {
     if (st === fromStore || !isStoreAllowedInShippingMode(st)) continue;
     const cand = getCandidateForRow(row, st, state.variantMode);
     if (!cand) continue;
@@ -3014,7 +3028,16 @@ function openCheckoutModal(confirmed) {
               <button type="button" class="btn btn-redirect" data-coto-sync>
                 🛒 Cargar carrito en mi cuenta de Coto (${items.length} ítems)
               </button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+                <button type="button" class="btn btn-secondary btn-xs" data-coto-slots style="flex:1">
+                  🚚 Ver cupos de envío
+                </button>
+                <button type="button" class="btn btn-secondary btn-xs" data-coto-inspect style="flex:1">
+                  🧺 Ver mi carrito / Validar
+                </button>
+              </div>
               <div id="cotoSyncStatus" class="coto-sync-status hidden"></div>
+              <div id="cotoExtraInfo" class="coto-sync-status hidden" style="text-align:left;font-size:0.8rem"></div>
               <a href="${esc(cotoCartUrl)}" id="cotoOpenLink" target="_blank" rel="noopener noreferrer" class="btn btn-outline-link">
                 Abrir mi carrito en Coto Digital ↗
               </a>
@@ -3159,6 +3182,89 @@ function openCheckoutModal(confirmed) {
       }
     });
   }
+
+  const cotoSlotsBtn = grid.querySelector("[data-coto-slots]");
+  if (cotoSlotsBtn) {
+    cotoSlotsBtn.addEventListener("click", async () => {
+      const infoBox = document.getElementById("cotoExtraInfo");
+      cotoSlotsBtn.disabled = true;
+      const prev = cotoSlotsBtn.textContent;
+      cotoSlotsBtn.textContent = "⏳ Consultando cupos...";
+      if (infoBox) {
+        infoBox.className = "coto-sync-status";
+        infoBox.textContent = "Consultando grilla de horarios de Coto Digital...";
+        infoBox.classList.remove("hidden");
+      }
+      try {
+        const resp = await fetch("/api/coto/slots");
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        const grp = data.almacen_slots || data.cd_slots;
+        const addr = data.active_address;
+        const daysHtml = (grp?.days || [])
+          .map((d) => {
+            const bands = d.bands
+              .map((b) =>
+                b.available
+                  ? `<span style="color:var(--ok,#1a8f4c);font-weight:600">🟢 ${esc(b.band)} (${b.quota})</span>`
+                  : `<span class="muted">🔴 ${esc(b.band)}</span>`
+              )
+              .join(" · ");
+            return `<li><strong>${esc(d.day)}:</strong> ${bands}</li>`;
+          })
+          .join("");
+        if (infoBox) {
+          infoBox.className = "coto-sync-status ok";
+          infoBox.innerHTML = `🚚 <strong>Cupos en ${esc(addr?.locality || "tu domicilio")} (Suc. #${esc(addr?.branch_id || "-")})</strong>:<ul style="margin:6px 0 0 16px;padding:0">${daysHtml || "<li>Sin franjas informadas</li>"}</ul>`;
+        }
+      } catch (err) {
+        if (infoBox) {
+          infoBox.className = "coto-sync-status err";
+          infoBox.textContent = `❌ ${err.message}`;
+        }
+      } finally {
+        cotoSlotsBtn.disabled = false;
+        cotoSlotsBtn.textContent = prev;
+      }
+    });
+  }
+
+  const cotoInspectBtn = grid.querySelector("[data-coto-inspect]");
+  if (cotoInspectBtn) {
+    cotoInspectBtn.addEventListener("click", async () => {
+      const infoBox = document.getElementById("cotoExtraInfo");
+      cotoInspectBtn.disabled = true;
+      const prev = cotoInspectBtn.textContent;
+      cotoInspectBtn.textContent = "⏳ Leyendo carrito...";
+      if (infoBox) {
+        infoBox.className = "coto-sync-status";
+        infoBox.textContent = "Leyendo carrito actual y validando pre-checkout en Coto...";
+        infoBox.classList.remove("hidden");
+      }
+      try {
+        const resp = await fetch("/api/coto/validate", { method: "POST" });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+        const cart = data.cart || {};
+        const listHtml = (cart.items || [])
+          .slice(0, 12)
+          .map((it) => `<li>${it.quantity}x ${esc(it.name)} — <strong>$${fmtMoney(it.amount)}</strong></li>`)
+          .join("");
+        if (infoBox) {
+          infoBox.className = `coto-sync-status ${data.ok ? "ok" : "warn"}`;
+          infoBox.innerHTML = `${data.ok ? "✅" : "⚠️"} <strong>${esc(data.message || "Carrito leído")}</strong> · <strong>${cart.total_items || 0} ítems ($${fmtMoney(cart.total_amount || 0)})</strong>${listHtml ? `<ul style="margin:6px 0 0 16px;padding:0">${listHtml}</ul>` : ""}`;
+        }
+      } catch (err) {
+        if (infoBox) {
+          infoBox.className = "coto-sync-status err";
+          infoBox.textContent = `❌ ${err.message}`;
+        }
+      } finally {
+        cotoInspectBtn.disabled = false;
+        cotoInspectBtn.textContent = prev;
+      }
+    });
+  }
 }
 
 function renderAll() {
@@ -3197,6 +3303,10 @@ async function fetchState() {
   if (state.raw?.lista_actual?.length > 0 && !textarea.value.trim()) {
     textarea.value = state.raw.lista_actual.join("\n");
   }
+  const vitalCb = document.getElementById("includeVitalCheckbox");
+  if (vitalCb) {
+    vitalCb.checked = Boolean(state.raw?.comparison?.store_totals?.vital);
+  }
   renderDaySelector();
   renderAll();
 }
@@ -3209,14 +3319,16 @@ async function runCompareFromEditor() {
     status.textContent = "Escribí al menos un producto.";
     return;
   }
+  const includeVital = Boolean(document.getElementById("includeVitalCheckbox")?.checked);
+  const targetStores = includeVital ? [...DEFAULT_STORES, "vital"] : DEFAULT_STORES;
   btn.disabled = true;
-  btn.textContent = "⏳ Buscando precios en los 5 súpers...";
+  btn.textContent = `⏳ Buscando precios en ${targetStores.length} tiendas...`;
   status.textContent = "Consultando catálogos en vivo...";
   try {
     const resp = await fetch("/api/compare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ itemsText, saveToListaActual: true }),
+      body: JSON.stringify({ itemsText, stores: targetStores, saveToListaActual: true }),
     });
     const data = await resp.json();
     if (!resp.ok || !data.ok) throw new Error(data.error || "Error al comparar");
@@ -3232,7 +3344,7 @@ async function runCompareFromEditor() {
     status.textContent = `Error: ${err.message}`;
   } finally {
     btn.disabled = false;
-    btn.textContent = "🔍 Cotizar en los 5 Súpers";
+    btn.textContent = "🔍 Cotizar en vivo";
   }
 }
 

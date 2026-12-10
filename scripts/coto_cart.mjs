@@ -173,27 +173,16 @@ function normalizeCotoItem(item) {
 }
 
 /**
- * Authenticate on Coto Digital using COTO_USER / COTO_PASS from .env and
- * populate the authenticated account's server-side Oracle ATG cart.
+ * Open an authenticated Oracle ATG session on Coto Digital using COTO_USER / COTO_PASS.
+ * Never logs or returns raw credentials or session cookies.
  */
-export async function syncCotoCart({ items = [], clearFirst = false, baseDir = DEFAULT_BASE_DIR } = {}) {
+async function openCotoSession({ baseDir = DEFAULT_BASE_DIR } = {}) {
   const { user, pass } = loadCotoCredentials(baseDir);
   if (!user || !pass) {
     const err = new Error(
       "Faltan COTO_USER y/o COTO_PASS en el archivo .env de la carpeta del proyecto."
     );
     err.code = "COTO_CREDENTIALS_MISSING";
-    err.statusCode = 400;
-    throw err;
-  }
-
-  const normalized = (Array.isArray(items) ? items : [])
-    .map(normalizeCotoItem)
-    .filter((it) => it.skuId && it.prodId);
-
-  if (normalized.length === 0) {
-    const err = new Error("No hay ítems válidos con SKU/Product ID de Coto para cargar.");
-    err.code = "COTO_NO_ITEMS";
     err.statusCode = 400;
     throw err;
   }
@@ -216,7 +205,7 @@ export async function syncCotoCart({ items = [], clearFirst = false, baseDir = D
   }
 
   // 2. Profile init
-  await cotoRequest(jar, "/rest/model/atg/actors/cProfileActor/init", { dynSessConf });
+  const initRes = await cotoRequest(jar, "/rest/model/atg/actors/cProfileActor/init", { dynSessConf });
 
   // 3. Login (JSON payload, IsAngular: true — no reCAPTCHA)
   const loginRes = await cotoRequest(jar, "/rest/model/atg/actors/cProfileActor/login", {
@@ -240,6 +229,124 @@ export async function syncCotoCart({ items = [], clearFirst = false, baseDir = D
     err.statusCode = 401;
     throw err;
   }
+
+  return { jar, dynSessConf, profileInit: initRes.json || {} };
+}
+
+function sanitizeCotoAddress(addr = {}, defaultId = null) {
+  const id = String(addr.ID || addr.id || addr.addressId || "").trim();
+  const branchRaw = String(addr.IDSUCURSAL || addr.idSucursal || "").trim();
+  const branchId = branchRaw && /^\d+$/.test(branchRaw) ? branchRaw.padStart(3, "0") : branchRaw;
+  return {
+    id,
+    nickname: String(addr.NICKNAME || "").trim() || null,
+    locality: String(addr.DSLOCALIDAD || "").trim() || null,
+    partido: String(addr.DSPARTIDO || "").trim() || null,
+    province: String(addr.DSPROVINCIA || "").trim() || null,
+    postal_code: String(addr.CPA || "").trim() || null,
+    branch_id: branchId || null,
+    branch_text: String(addr.TEXTO_SUCURSAL || "").trim() || null,
+    cd_coverage: Boolean(addr.COBERTURACD),
+    delivery_hours: String(addr.HORARIOS_ENTREGA || "").trim() || null,
+    selected: Boolean(addr.DIRECCION_SELECCIONADA) || (defaultId ? String(defaultId) === id : false),
+  };
+}
+
+function parseCotoCartPayload(payload = {}) {
+  const output = payload?.output || {};
+  const rawItems = output?.productoItems || {};
+  const items = [];
+  if (rawItems && typeof rawItems === "object") {
+    for (const val of Object.values(rawItems)) {
+      const ci = val?.commerceItem || {};
+      const prod = val?.producto || {};
+      const catRef = ci?.auxiliaryData?.catalogRef || {};
+      const priceInfo = ci?.priceInfo || {};
+      const qty = Number(ci?.quantity || 0);
+      const amount = Number(priceInfo?.amount || 0);
+      const listPrice = Number(priceInfo?.listPrice || 0);
+      items.push({
+        commerce_item_id: String(ci?.id || ""),
+        product_id: String(ci?.productId || ""),
+        sku_id: String(catRef?.repositoryId || ""),
+        name: String(ci?.productDisplayName || prod?.descripcionLarga || "Producto").trim(),
+        quantity: qty,
+        unit_price: qty > 0 && amount > 0 ? Number((amount / qty).toFixed(2)) : listPrice,
+        list_price: listPrice,
+        amount,
+        group: String(prod?.tipoGrupo?.descripcion || "").trim() || null,
+        pickup_branch_id: prod?.tipoGrupo?.sucursalPickUp || val?.sucursalPickup || null,
+        weighable: Boolean(prod?.unidad?.esPesable),
+      });
+    }
+  }
+  const selAddr = output?.domicilioSeleccionado
+    ? sanitizeCotoAddress(output.domicilioSeleccionado)
+    : null;
+
+  return {
+    ok: String(payload?.codigoError ?? output?.codigoError ?? "0") === "0",
+    cart_id: String(output?.id || ""),
+    state: String(output?.estado || ""),
+    total_items: Number(output?.totalCarro ?? items.length),
+    total_amount: Number(output?.montoTotal ?? 0),
+    selected_address: selAddr,
+    items,
+    cart_url: COTO_CART_URL,
+  };
+}
+
+function parseCotoGrillaGroup(groupObj) {
+  if (!groupObj || typeof groupObj !== "object" || groupObj.mostrar === false) return null;
+  const cabeceras = Array.isArray(groupObj.cabeceras) ? groupObj.cabeceras : [];
+  let availableCount = 0;
+  const days = cabeceras.map((cab) => {
+    const bandas = Array.isArray(cab?.bandas) ? cab.bandas : [];
+    const parsedBands = bandas.map((b) => {
+      const rawQuota = String(b?.cupo ?? "").trim();
+      const numQuota = /^\d+$/.test(rawQuota) ? Number(rawQuota) : 0;
+      const available = rawQuota !== "" && rawQuota.toUpperCase() !== "X" && numQuota > 0;
+      if (available) availableCount += 1;
+      return {
+        band: String(b?.banda || "").trim(),
+        quota: available ? numQuota : 0,
+        raw_quota: rawQuota,
+        available,
+        low_quota_warning: Boolean(b?.advertenciaCupos) && available,
+      };
+    });
+    return {
+      day: String(cab?.cabecera || "").trim(),
+      available_bands: parsedBands.filter((x) => x.available).length,
+      bands: parsedBands,
+    };
+  });
+
+  return {
+    title: String(groupObj.titulo || "Entrega").trim(),
+    group_id: groupObj.idTipoGrupo ?? null,
+    available_slots_count: availableCount,
+    days,
+  };
+}
+
+/**
+ * Authenticate on Coto Digital using COTO_USER / COTO_PASS from .env and
+ * populate the authenticated account's server-side Oracle ATG cart.
+ */
+export async function syncCotoCart({ items = [], clearFirst = false, baseDir = DEFAULT_BASE_DIR } = {}) {
+  const normalized = (Array.isArray(items) ? items : [])
+    .map(normalizeCotoItem)
+    .filter((it) => it.skuId && it.prodId);
+
+  if (normalized.length === 0) {
+    const err = new Error("No hay ítems válidos con SKU/Product ID de Coto para cargar.");
+    err.code = "COTO_NO_ITEMS";
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const { jar, dynSessConf } = await openCotoSession({ baseDir });
 
   // 4. Select default delivery address so ATG order pricing/branch context is active
   let addressSelected = false;
@@ -346,5 +453,194 @@ export async function syncCotoCart({ items = [], clearFirst = false, baseDir = D
     cleared,
     address_selected: addressSelected,
     cart_url: COTO_CART_URL,
+  };
+}
+
+/**
+ * Read current authenticated Coto Digital cart items and totals.
+ */
+export async function getCotoCart({ baseDir = DEFAULT_BASE_DIR } = {}) {
+  const { jar, dynSessConf } = await openCotoSession({ baseDir });
+  const cartRes = await cotoRequest(
+    jar,
+    "/rest/model/atg/actors/cCarritoActor/getCarrito?grp=0",
+    { dynSessConf }
+  );
+  if (!cartRes.ok || !cartRes.json) {
+    throw new Error(`Error consultando carrito de Coto (HTTP ${cartRes.status}).`);
+  }
+  return parseCotoCartPayload(cartRes.json);
+}
+
+/**
+ * Clear all items from the authenticated Coto Digital cart.
+ */
+export async function clearCotoCart({ baseDir = DEFAULT_BASE_DIR } = {}) {
+  const { jar, dynSessConf } = await openCotoSession({ baseDir });
+  const clearRes = await cotoRequest(
+    jar,
+    "/rest/model/atg/actors/cCarritoActor/limpiarCarrito",
+    {
+      method: "POST",
+      dynSessConf,
+      body: {},
+    }
+  );
+  const cartRes = await cotoRequest(
+    jar,
+    "/rest/model/atg/actors/cCarritoActor/getCarrito?grp=0",
+    { dynSessConf }
+  );
+  return {
+    ok: clearRes.ok && String(clearRes.json?.codigoError ?? "0") === "0",
+    cart: parseCotoCartPayload(cartRes.json || {}),
+  };
+}
+
+/**
+ * Inspect delivery addresses, assigned Coto branch, and live delivery time-slot grid (getGrillaCupos).
+ */
+export async function getCotoDeliverySlots({ addressId = null, baseDir = DEFAULT_BASE_DIR } = {}) {
+  const { jar, dynSessConf } = await openCotoSession({ baseDir });
+  const addrRes = await cotoRequest(
+    jar,
+    "/rest/model/atg/actors/cProfileActor/getDireccionesEntrega",
+    { dynSessConf }
+  );
+  if (!addrRes.ok || !addrRes.json) {
+    throw new Error(`Error consultando domicilios de Coto (HTTP ${addrRes.status}).`);
+  }
+
+  const defaultId = addrRes.json?.defaultShippingAddressId || null;
+  const rawAddresses = Array.isArray(addrRes.json?.domicilios) ? addrRes.json.domicilios : [];
+  const addresses = rawAddresses.map((a) => sanitizeCotoAddress(a, defaultId));
+  const targetAddressId =
+    addressId ||
+    defaultId ||
+    addresses.find((a) => a.selected)?.id ||
+    addresses[0]?.id ||
+    null;
+
+  let almacenSlots = null;
+  let cdSlots = null;
+  if (targetAddressId) {
+    const slotsRes = await cotoRequest(
+      jar,
+      `/rest/model/atg/actors/cvActor/getGrillaCupos?idDomicilio=${encodeURIComponent(String(targetAddressId))}`,
+      { dynSessConf }
+    );
+    if (slotsRes.ok && slotsRes.json) {
+      almacenSlots = parseCotoGrillaGroup(slotsRes.json.resultAlmacen);
+      cdSlots = parseCotoGrillaGroup(slotsRes.json.resultCD);
+    }
+  }
+
+  const activeAddress = addresses.find((a) => a.id === String(targetAddressId)) || addresses[0] || null;
+  return {
+    ok: true,
+    pickup_enabled: Boolean(addrRes.json?.habilitadoPickUp),
+    default_address_id: defaultId ? String(defaultId) : null,
+    selected_address_id: targetAddressId ? String(targetAddressId) : null,
+    active_address: activeAddress,
+    addresses,
+    almacen_slots: almacenSlots,
+    cd_slots: cdSlots,
+  };
+}
+
+/**
+ * List Coto Digital Pickup branches, optionally filtered by locality/name/id.
+ */
+export async function listCotoPickupBranches({ query = "", limit = 30, baseDir = DEFAULT_BASE_DIR } = {}) {
+  const { jar, dynSessConf } = await openCotoSession({ baseDir });
+  const pickRes = await cotoRequest(
+    jar,
+    "/rest/model/atg/actors/cCarritoActor/getSucursalesPickUp",
+    { dynSessConf }
+  );
+  if (!pickRes.ok || !pickRes.json) {
+    throw new Error(`Error consultando sucursales Pickup de Coto (HTTP ${pickRes.status}).`);
+  }
+
+  const rawList = Array.isArray(pickRes.json?.sucursalesPickUp) ? pickRes.json.sucursalesPickUp : [];
+  const normQ = String(query || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+  const branches = rawList
+    .map((b) => ({
+      id_suc: String(b?.idSuc ?? "").trim(),
+      branch_code: /^\d+$/.test(String(b?.idSuc ?? "")) ? String(b.idSuc).padStart(3, "0") : String(b?.idSuc ?? ""),
+      name: String(b?.nombre || "").trim(),
+      format: String(b?.fmt || "").trim(),
+      address: String(b?.direccion || "").trim(),
+      locality: String(b?.localidad || "").trim(),
+      delivery_hours: String(b?.horariosEntrega || "").trim(),
+      pickup_sunday: Boolean(b?.pickupSunday),
+    }))
+    .filter((b) => {
+      if (!normQ) return true;
+      const blob = `${b.id_suc} ${b.branch_code} ${b.name} ${b.locality} ${b.address}`
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+      return blob.includes(normQ);
+    });
+
+  return {
+    ok: String(pickRes.json?.codigoError ?? "0") === "0",
+    total_branches: rawList.length,
+    matched_count: branches.length,
+    branches: branches.slice(0, Math.max(1, limit)),
+  };
+}
+
+/**
+ * Select a Coto Pickup branch for the current authenticated account session.
+ */
+export async function setCotoPickupBranch({ branchId, baseDir = DEFAULT_BASE_DIR } = {}) {
+  const cleanId = String(branchId || "").trim();
+  if (!cleanId) {
+    const err = new Error("Indicá un idSucursal válido para Pickup de Coto.");
+    err.code = "COTO_INVALID_BRANCH";
+    err.statusCode = 400;
+    throw err;
+  }
+  const { jar, dynSessConf } = await openCotoSession({ baseDir });
+  const setRes = await cotoRequest(
+    jar,
+    "/rest/model/atg/actors/cProfileActor/agregarSucursalParaPickUp",
+    {
+      method: "POST",
+      dynSessConf,
+      body: { idSucursal: cleanId },
+    }
+  );
+  return {
+    ok: setRes.ok && String(setRes.json?.codigoError ?? "0") === "0",
+    branch_id: cleanId,
+    message: setRes.json?.mensajeError || null,
+  };
+}
+
+/**
+ * Run Coto Digital's pre-checkout validation and return cart readiness.
+ */
+export async function validateCotoPreCheckout({ baseDir = DEFAULT_BASE_DIR } = {}) {
+  const { jar, dynSessConf } = await openCotoSession({ baseDir });
+  const [valRes, cartRes] = await Promise.all([
+    cotoRequest(jar, "/rest/model/atg/actors/cvActor/validarCarritoPreCheckout", { dynSessConf }),
+    cotoRequest(jar, "/rest/model/atg/actors/cCarritoActor/getCarrito?grp=0", { dynSessConf }),
+  ]);
+  const code = valRes.json?.codigoError;
+  const ok = valRes.ok && (code === 0 || code === "0");
+  return {
+    ok,
+    codigo_error: code ?? null,
+    message: String(valRes.json?.mensajeError || (ok ? "Validaciones del carrito OK" : "Error de validación")),
+    minimum_gift_amount: Number(valRes.json?.montoMinimoRegalo || 0),
+    cart: parseCotoCartPayload(cartRes.json || {}),
   };
 }
