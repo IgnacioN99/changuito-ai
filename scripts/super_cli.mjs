@@ -2314,146 +2314,47 @@ async function runOnboardingCommand(rest) {
   }
 
   const value = args[1] && !args[1].startsWith("--") ? args[1] : null;
-  const warnings = [];
-  // Si la sección seguía pendiente, sus valores actuales son DE EJEMPLO: un set parcial no debe confirmarlos.
-  const wasPending = (mp.onboarding?.sections?.[section]?.status ?? "pending") === "pending";
-  let keepPending = false;
-  const missingQuestions = [];
-
-  switch (section) {
-    case "ubicacion": {
-      const city = getFlag(args, "--ciudad") || getFlag(args, "--city");
-      const province = getFlag(args, "--provincia") || getFlag(args, "--province");
-      const postalCode = getFlag(args, "--cp") || getFlag(args, "--postal");
-      if (!city && !postalCode) {
-        console.error('Uso: onboarding set ubicacion --ciudad "<ciudad>" --provincia "<provincia>" --cp <codigo_postal>');
-        process.exit(1);
-      }
-      if (!postalCode && wasPending) {
-        // No dejamos el CP/provincia de la plantilla asociados a la ciudad real del usuario.
-        mp.location = mp.location || {};
-        const oldCp = String(mp.location.postal_code ?? "");
-        mp.location.postal_code = null;
-        if (!province) mp.location.province = null;
-        for (const pref of Object.values(mp.store_channel_preferences || {})) {
-          if (pref && oldCp && String(pref.postal_code ?? "") === oldCp) pref.postal_code = null;
-        }
-        keepPending = true;
-        missingQuestions.push(`¿Cuál es tu código postal? → node scripts/super_cli.mjs onboarding set ubicacion --cp <codigo_postal>`);
-      } else if (!postalCode) {
-        warnings.push("Falta el código postal: es el que define stock y precios regionales en Carrefour y Día.");
-      }
-      onboarding.setLocation(mp, { city, province, postalCode });
-      break;
+  const flag = (...names) => {
+    for (const n of names) {
+      const v = getFlag(args, n);
+      if (v !== null) return v;
     }
-    case "supermercados": {
-      const opts = {
-        use: getFlag(args, "--usa") || value,
-        presencial: getFlag(args, "--presencial"),
-        envio: getFlag(args, "--envio"),
-        sinEnvio: getFlag(args, "--sin-envio"),
-        mayoristas: getFlag(args, "--mayoristas"),
-      };
-      if (!opts.use && !opts.presencial && !opts.envio && !opts.sinEnvio && opts.mayoristas === null) {
-        console.error('Uso: onboarding set supermercados --usa "coto,dia" [--presencial "coto"] [--envio "dia"] [--sin-envio "dia"] [--mayoristas "vital"]');
-        process.exit(1);
-      }
-      if (wasPending && !opts.use) {
-        keepPending = true;
-        missingQuestions.push('¿En qué súpers comprás? → node scripts/super_cli.mjs onboarding set supermercados --usa "coto,dia"');
-      }
-      const { unknown } = onboarding.setStores(mp, opts);
-      if (unknown.length) {
-        warnings.push(`Sin conector todavía para: ${unknown.join(", ")} (quedan anotados como nota; ver README "Cómo sumar nuevos supermercados").`);
-        mp.user_profile = mp.user_profile || {};
-        mp.user_profile.other_stores = [...new Set([...(mp.user_profile.other_stores || []), ...unknown])];
-      }
-      break;
-    }
-    case "medios_pago": {
-      const add = getFlag(args, "--agregar") || getFlag(args, "--add");
-      const remove = getFlag(args, "--quitar") || getFlag(args, "--remove");
-      if (!value && !add && !remove) {
-        console.error('Uso: onboarding set medios_pago "Galicia Visa Crédito, Mercado Pago" | --agregar "<medio>" | --quitar "<id o nombre>"');
-        process.exit(1);
-      }
-      // Con la sección pendiente, la lista actual es de EJEMPLO: "--agregar" reemplaza en vez de sumarse a la plantilla.
-      const replaceExamples = wasPending && add && !value;
-      const rep = replaceExamples
-        ? onboarding.setPaymentMethods(mp, { replace: add, remove })
-        : onboarding.setPaymentMethods(mp, { replace: value, add, remove });
-      if (replaceExamples) warnings.push("Reemplacé los medios de pago de ejemplo de la plantilla por los que indicaste.");
-      if (rep.unexcluded.length) warnings.push(`Dejé de excluir promos con: ${rep.unexcluded.join(", ")} (el usuario tiene ese medio).`);
-      break;
-    }
-    case "membresias":
-      if (!value) {
-        console.error('Uso: onboarding set membresias "comunidad coto, club dia" | "ninguna"');
-        process.exit(1);
-      }
-      onboarding.setMemberships(mp, value);
-      break;
-    case "promos": {
-      if (!hasFlag(args, "--limpiar-ejemplos")) {
-        console.error("Uso: onboarding set promos --limpiar-ejemplos   (o cargá las reales con promo-card/promo-day y luego 'onboarding confirm promos')");
-        process.exit(1);
-      }
-      const r = onboarding.clearExamplePromos(mp);
-      warnings.push(`Quité ${r.removed} promos de ejemplo del calendario y dejé en 0% ${r.zeroed} reintegros de ejemplo (Neto = Góndola hasta cargar los reales).`);
-      break;
-    }
-    case "hogar": {
-      const people = getFlag(args, "--personas");
-      const frequency = getFlag(args, "--frecuencia");
-      const days = getFlag(args, "--dias");
-      if (!people && !frequency && !days) {
-        console.error('Uso: onboarding set hogar --personas 3 --frecuencia <semanal|quincenal|mensual> --dias "sabado"');
-        process.exit(1);
-      }
-      onboarding.setHousehold(mp, { people, frequency, days });
-      break;
-    }
-    case "dieta":
-      if (!value) {
-        console.error('Uso: onboarding set dieta "sin tacc, sin lactosa" | "ninguna"');
-        process.exit(1);
-      }
-      onboarding.setDietary(mp, value);
-      if (mp.user_profile.dietary_restrictions.length) {
-        warnings.push("Al cotizar, priorizá variantes compatibles y guardá exclusiones por producto con 'prefer --exclude'.");
-      }
-      break;
-    case "umbrales": {
-      const marginal = getFlag(args, "--marginal");
-      const significant = getFlag(args, "--significativo");
-      const shipping = getFlag(args, "--envio");
-      if (!marginal && !significant && !shipping) {
-        console.error("Uso: onboarding set umbrales --marginal 5000 --significativo 10000 --envio 3500");
-        process.exit(1);
-      }
-      onboarding.setThresholds(mp, { marginal, significant, shipping });
-      break;
-    }
-    case "gmail": {
-      const account = getFlag(args, "--cuenta") || value;
-      if (!account) {
-        console.error('Uso: onboarding set gmail --cuenta "<tu_cuenta@gmail.com>"   (o: onboarding skip gmail)');
-        process.exit(1);
-      }
-      onboarding.setGmail(mp, account);
-      break;
-    }
+    return null;
+  };
+  // Mismos nombres que usa el panel web (POST /api/onboarding): una sola lógica en applySectionUpdate.
+  const data = {
+    lista: value,
+    ciudad: flag("--ciudad", "--city"),
+    provincia: flag("--provincia", "--province"),
+    cp: flag("--cp", "--postal"),
+    usa: flag("--usa"),
+    presencial: flag("--presencial"),
+    envio: flag("--envio"),
+    sinEnvio: flag("--sin-envio"),
+    mayoristas: flag("--mayoristas"),
+    agregar: flag("--agregar", "--add"),
+    quitar: flag("--quitar", "--remove"),
+    limpiarEjemplos: hasFlag(args, "--limpiar-ejemplos"),
+    personas: flag("--personas"),
+    frecuencia: flag("--frecuencia"),
+    dias: flag("--dias"),
+    marginal: flag("--marginal"),
+    significativo: flag("--significativo"),
+    cuenta: flag("--cuenta"),
+  };
+  const res = onboarding.applySectionUpdate(mp, section, data);
+  if (!res.ok) {
+    console.error(res.usage ? `Uso: ${CLI_CMD} ${res.usage}` : res.error);
+    process.exit(1);
   }
-
-  onboarding.markSection(mp, section, keepPending ? "pending" : "confirmed");
   saveMediosPago(mp);
-  if (keepPending) {
+  if (res.status === "pending") {
     console.log(`📝 ${section}: guardado parcial (sigue pendiente, falta un dato): ${onboarding.summarizeSection(section, mp)}`);
-    for (const q of missingQuestions) console.log(`   ❓ ${q}`);
+    for (const q of res.missing) console.log(`   ❓ ${q.question} → ${q.command}`);
   } else {
     console.log(`✅ ${section}: ${onboarding.summarizeSection(section, mp)}`);
   }
-  for (const w of warnings) console.log(`   ⚠️ ${w}`);
+  for (const w of res.warnings) console.log(`   ⚠️ ${w}`);
   const st = onboarding.onboardingStatus(mp);
   console.log(st.complete ? "🎉 Perfil completo." : `🧭 Perfil ${st.progress}. Próxima pendiente: ${st.next[0].id} → node scripts/super_cli.mjs onboarding --next`);
 }

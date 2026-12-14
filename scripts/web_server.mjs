@@ -25,7 +25,10 @@ import {
   ensureBootstrapContext,
   loadCatalog,
   loadMediosPago,
+  loadProfileWithOnboarding,
+  saveMediosPago,
 } from "./super_cli.mjs";
+import { SECTION_IDS, applySectionUpdate, markSection, onboardingStatus, summarizeSection } from "./utils/onboarding.mjs";
 import { atomicWriteJson } from "./utils/atomic_writer.mjs";
 import {
   COTO_CART_URL,
@@ -98,7 +101,7 @@ function buildStoreMeta(mp) {
 export function getFullState() {
   ensureBootstrapContext();
   const comparison = readJsonSafe(LATEST_COMP_PATH, null);
-  const mediosPago = loadMediosPago();
+  const mediosPago = loadProfileWithOnboarding();
   const catalog = loadCatalog();
   const confirmedCart = readJsonSafe(CONFIRMED_CART_PATH, null);
   const listaActual = readListaActualLines();
@@ -106,6 +109,7 @@ export function getFullState() {
   return {
     comparison,
     medios_pago: mediosPago,
+    onboarding: onboardingStatus(mediosPago),
     catalog_items: catalog.items || {},
     confirmed_cart: confirmedCart,
     lista_actual: listaActual,
@@ -177,6 +181,24 @@ function parseItemsText(itemsText) {
     .map((s) => (/^[-*•\d]/.test(s) ? s : `- ${s}`));
 }
 
+// Solo los campos que entiende applySectionUpdate, como texto acotado (o booleano para limpiarEjemplos).
+const ONBOARDING_DATA_KEYS = [
+  "lista", "ciudad", "provincia", "cp", "usa", "presencial", "envio", "sinEnvio", "mayoristas",
+  "agregar", "quitar", "personas", "frecuencia", "dias", "marginal", "significativo", "cuenta",
+];
+export function sanitizeOnboardingData(raw) {
+  const data = { source: "web" };
+  if (!raw || typeof raw !== "object") return data;
+  for (const k of ONBOARDING_DATA_KEYS) {
+    const v = raw[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== "string" && typeof v !== "number") continue;
+    data[k] = String(v).slice(0, 300);
+  }
+  if (raw.limpiarEjemplos === true) data.limpiarEjemplos = true;
+  return data;
+}
+
 export function createWebHandler() {
   const handleRequest = async (req, res) => {
     const port = req.socket?.localPort;
@@ -223,6 +245,44 @@ export function createWebHandler() {
 
     if (req.method === "GET" && pathname === "/api/state") {
       sendJson(res, 200, getFullState());
+      return;
+    }
+
+    if (req.method === "POST" && pathname === "/api/onboarding") {
+      try {
+        const body = await readBodyJson(req, 16 * 1024);
+        const section = String(body.section || "");
+        const action = String(body.action || "set");
+        if (!SECTION_IDS.includes(section) || !["set", "confirm", "skip"].includes(action)) {
+          sendJson(res, 400, { ok: false, error: "Sección o acción inválida." });
+          return;
+        }
+        const mp = loadProfileWithOnboarding();
+        let result = { ok: true, status: action === "skip" ? "skipped" : "confirmed", warnings: [], missing: [] };
+        if (action === "set") {
+          result = applySectionUpdate(mp, section, sanitizeOnboardingData(body.data));
+          if (!result.ok) {
+            sendJson(res, 400, { ok: false, error: "Completá al menos un dato de esta sección." });
+            return;
+          }
+        } else {
+          markSection(mp, section, action === "skip" ? "skipped" : "confirmed", { source: "web" });
+        }
+        saveMediosPago(mp);
+        sendJson(res, 200, { ok: true, result: { ...result, summary: summarizeSection(section, mp) }, state: getFullState() });
+      } catch (err) {
+        if (err instanceof SyntaxError) {
+          sendJson(res, 400, { ok: false, error: "JSON inválido." });
+        } else if (/payload too large/i.test(String(err?.message))) {
+          sendJson(res, 413, { ok: false, error: "Pedido demasiado grande." });
+        } else if (err?.code === "INVALID_PROFILE_JSON") {
+          // El usuario necesita saber qué archivo corregir; el mensaje no incluye contenido del perfil.
+          sendJson(res, 500, { ok: false, error: String(err.message) });
+        } else {
+          console.error(err);
+          sendJson(res, 500, { ok: false, error: "Error interno al guardar el perfil." });
+        }
+      }
       return;
     }
 

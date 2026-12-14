@@ -2364,3 +2364,104 @@ body.dark .scenario-diff-pill.tier-high {
     box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.15);
   }
 }
+
+/* Perfil del usuario (onboarding progresivo) */
+.profile-banner {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-left: 4px solid var(--accent);
+}
+.profile-banner.pf-warn {
+  border-left-color: var(--warning);
+  background: var(--warning-soft);
+}
+.pf-banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pf-headline {
+  margin: 0;
+  flex: 1 1 320px;
+}
+.pf-flash {
+  margin: 8px 0 0;
+  font-weight: 600;
+}
+.pf-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.pf-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.pf-section.pf-blocking {
+  border-color: var(--warning);
+}
+.pf-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pf-tag {
+  font-size: 0.72rem;
+  color: var(--warning);
+  border: 1px solid var(--warning);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+.pf-question {
+  margin: 6px 0 2px;
+}
+.pf-current,
+.pf-note {
+  margin: 0 0 8px;
+  font-size: 0.8rem;
+}
+.pf-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pf-fields input:not([type="checkbox"]),
+.pf-fields select {
+  flex: 1 1 140px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface-alt);
+  color: inherit;
+}
+.pf-fields .pf-wide {
+  flex-basis: 100%;
+}
+.pf-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  width: 100%;
+}
+.pf-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  min-width: 90px;
+}
+.pf-check {
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.pf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
+}

@@ -5,7 +5,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { createWebHandler } from "../scripts/web_server.mjs";
+import { createWebHandler, sanitizeOnboardingData } from "../scripts/web_server.mjs";
 
 let server;
 let port;
@@ -97,4 +97,32 @@ test("GET / con Host válido sirve index.html con headers de seguridad", async (
     assert.equal(res.headers["x-frame-options"], "DENY");
     assert.equal(res.headers["referrer-policy"], "no-referrer");
   }
+});
+
+test("POST /api/onboarding con Origin ajeno devuelve 403 (no toca el perfil)", async () => {
+  const res = await request({
+    method: "POST",
+    path: "/api/onboarding",
+    headers: { "Content-Type": "application/json", Origin: "https://evil.com" },
+    body: JSON.stringify({ section: "ubicacion", action: "set", data: { cp: "1000" } }),
+  });
+  assert.equal(res.status, 403);
+});
+
+test("POST /api/onboarding con sección inválida devuelve 400 antes de leer el perfil", async () => {
+  const res = await request({
+    method: "POST",
+    path: "/api/onboarding",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ section: "__proto__", action: "set" }),
+  });
+  assert.equal(res.status, 400);
+});
+
+test("sanitizeOnboardingData solo deja campos conocidos, como texto acotado", () => {
+  const d = sanitizeOnboardingData({ ciudad: "Rosario", cp: 2000, evil: "x", lista: "a".repeat(500), limpiarEjemplos: "true", usa: { x: 1 } });
+  assert.deepEqual(Object.keys(d).sort(), ["ciudad", "cp", "lista", "source"]);
+  assert.equal(d.cp, "2000");
+  assert.equal(d.lista.length, 300);
+  assert.equal(d.source, "web");
 });

@@ -3296,7 +3296,196 @@ function openCheckoutModal(confirmed) {
   }
 }
 
+// ───────────── Perfil del usuario (onboarding progresivo) ─────────────
+// Mismo flujo que el CLI ('onboarding set|confirm|skip'): POST /api/onboarding con la lógica compartida del servidor.
+const PROFILE_STORES = [
+  ["coto", "Coto"],
+  ["carrefour", "Carrefour"],
+  ["dia", "Día"],
+  ["masonline", "MásOnline / ChangoMás"],
+  ["disco", "Disco"],
+];
+const PROFILE_WHOLESALE = [
+  ["vital", "Vital"],
+  ["nini", "Nini"],
+  ["maxiconsumo", "Maxiconsumo"],
+];
+const PROFILE_MEMBERSHIPS = [
+  ["comunidad coto", "Comunidad Coto"],
+  ["mi carrefour", "Mi Carrefour"],
+  ["club dia", "Club Día"],
+  ["masclub", "MásClub"],
+];
+
+function profileCheckboxes(name, options) {
+  return options
+    .map(([val, label]) => `<label class="pf-check"><input type="checkbox" name="${esc(name)}" value="${esc(val)}"> ${esc(label)}</label>`)
+    .join("");
+}
+
+function profileFieldsHtml(id) {
+  switch (id) {
+    case "ubicacion":
+      return `<input name="ciudad" placeholder="Ciudad o barrio" maxlength="80">
+        <input name="provincia" placeholder="Provincia" maxlength="80">
+        <input name="cp" placeholder="Código postal" inputmode="numeric" maxlength="8">`;
+    case "supermercados":
+      return `<div class="pf-row"><span class="pf-label">Compro en</span>${profileCheckboxes("usa", PROFILE_STORES)}</div>
+        <div class="pf-row"><span class="pf-label">Voy al local</span>${profileCheckboxes("presencial", PROFILE_STORES)}</div>
+        <div class="pf-row"><span class="pf-label">Pido envío</span>${profileCheckboxes("envio", PROFILE_STORES)}</div>
+        <div class="pf-row"><span class="pf-label">Mayoristas</span>${profileCheckboxes("mayoristas", PROFILE_WHOLESALE)}</div>`;
+    case "medios_pago":
+      return `<input name="lista" class="pf-wide" placeholder="Ej: Galicia Visa Crédito, Mercado Pago, MODO, Cuenta DNI" maxlength="300">`;
+    case "membresias":
+      return `<div class="pf-row">${profileCheckboxes("membresias", PROFILE_MEMBERSHIPS)}</div>
+        <input name="otras" placeholder="Otra (opcional)" maxlength="80">`;
+    case "promos":
+      return `<p class="muted pf-note">Podés limpiar los reintegros de ejemplo ahora (el Neto queda igual a la Góndola) y cargar los reales después con tu agente (<code>promos</code> / <code>promo-card</code>).</p>`;
+    case "hogar":
+      return `<input name="personas" type="number" min="1" max="20" placeholder="Personas">
+        <select name="frecuencia"><option value="">Frecuencia de la compra grande</option><option>semanal</option><option>quincenal</option><option>mensual</option></select>
+        <input name="dias" placeholder="Días cómodos (ej. sábado, domingo)" maxlength="80">`;
+    case "dieta":
+      return `<input name="lista" class="pf-wide" placeholder="Ej: sin TACC, sin lactosa (vacío = ninguna)" maxlength="200">`;
+    case "umbrales":
+      return `<input name="marginal" type="number" min="0" placeholder="Ahorro que no vale la pena ($)">
+        <input name="significativo" type="number" min="0" placeholder="Desde cuánto dividir la compra ($)">
+        <input name="envio" type="number" min="0" placeholder="Costo de envío habitual ($)">`;
+    case "gmail":
+      return `<input name="cuenta" type="email" class="pf-wide" placeholder="tu_cuenta@gmail.com" maxlength="120">`;
+    default:
+      return "";
+  }
+}
+
+/** Arma el `data` de /api/onboarding con los mismos nombres que los flags del CLI. */
+function profileFormData(id, form) {
+  const val = (n) => (form.elements[n]?.value || "").trim();
+  const checked = (n) => [...form.querySelectorAll(`input[name="${n}"]:checked`)].map((i) => i.value);
+  switch (id) {
+    case "supermercados": {
+      const data = { usa: checked("usa").join(",") };
+      if (checked("presencial").length) data.presencial = checked("presencial").join(",");
+      if (checked("envio").length) data.envio = checked("envio").join(",");
+      data.mayoristas = checked("mayoristas").join(",") || "ninguno";
+      return data;
+    }
+    case "membresias": {
+      const list = [...checked("membresias"), val("otras")].filter(Boolean);
+      return { lista: list.length ? list.join(", ") : "ninguna" };
+    }
+    case "promos":
+      return { limpiarEjemplos: true };
+    case "dieta":
+      return { lista: val("lista") || "ninguna" };
+    default: {
+      const data = {};
+      for (const el of form.elements) {
+        if (el.name && el.value.trim() !== "") data[el.name] = el.value.trim();
+      }
+      return data;
+    }
+  }
+}
+
+function renderProfileBanner() {
+  const box = document.getElementById("profileBanner");
+  if (!box) return;
+  const ob = state.raw?.onboarding;
+  const flash = state.profileFlash;
+  state.profileFlash = null;
+  const flashHtml = flash ? `<p class="pf-flash">${esc(flash)}</p>` : "";
+  if (!ob || ob.complete) {
+    box.innerHTML = flash ? `${flashHtml}<p class="pf-headline">🎉 Perfil completo.</p>` : "";
+    box.classList.toggle("hidden", !flash);
+    box.classList.remove("pf-warn");
+    return;
+  }
+  const pending = (ob.sections || []).filter((s) => s.status === "pending");
+  const blocking = pending.filter((s) => s.blocking);
+  const ordered = [...blocking, ...pending.filter((s) => !s.blocking)];
+  const headline = blocking.length
+    ? `⚠️ Tu perfil usa datos <strong>de ejemplo</strong> en: ${blocking.map((s) => esc(s.title)).join(", ")}. La cotización puede no reflejar tu zona, tus súpers ni tus tarjetas.`
+    : `🧭 Perfil ${esc(ob.progress)} completo. Faltan: ${pending.map((s) => esc(s.title)).join(", ")}.`;
+  const open = Boolean(state.profileOpen);
+  const sectionsHtml = ordered
+    .map(
+      (s) => `<form class="pf-section${s.blocking ? " pf-blocking" : ""}" data-section="${esc(s.id)}">
+        <div class="pf-head"><strong>${esc(s.title)}</strong>${s.blocking ? ' <span class="pf-tag">conviene antes de cotizar</span>' : ""}</div>
+        <p class="pf-question">${esc(s.question)}</p>
+        <p class="muted pf-current">Valor actual (de ejemplo / sin confirmar): ${esc(s.current_value)}</p>
+        <div class="pf-fields">${profileFieldsHtml(s.id)}</div>
+        <div class="pf-actions">
+          <button type="submit" class="btn btn-primary btn-xs" data-action="set">${s.id === "promos" ? "Limpiar promos de ejemplo" : "Guardar"}</button>
+          ${/^(sin datos|no configurado)$/.test(s.current_value) ? "" : '<button type="button" class="btn btn-outline btn-xs" data-action="confirm">El valor actual está bien</button>'}
+          <button type="button" class="btn btn-outline btn-xs" data-action="skip">Prefiero no decir</button>
+          <span class="pf-status status-text" aria-live="polite"></span>
+        </div>
+      </form>`
+    )
+    .join("");
+  box.innerHTML = `<div class="pf-banner-row">
+      <p class="pf-headline">${headline}</p>
+      <button type="button" class="btn ${blocking.length ? "btn-primary" : "btn-outline"} btn-xs" id="profileToggleBtn">${open ? "Cerrar" : "Completar perfil"}</button>
+    </div>
+    ${flashHtml}
+    <div class="pf-sections${open ? "" : " hidden"}">${sectionsHtml}</div>`;
+  box.classList.remove("hidden");
+  box.classList.toggle("pf-warn", blocking.length > 0);
+}
+
+async function submitProfileSection(form, action) {
+  const id = form.dataset.section;
+  const status = form.querySelector(".pf-status");
+  const buttons = form.querySelectorAll("button");
+  const body = { section: id, action };
+  if (action === "set") body.data = profileFormData(id, form);
+  buttons.forEach((b) => (b.disabled = true));
+  status.textContent = "Guardando...";
+  try {
+    const resp = await fetch("/api/onboarding", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.error || `Error ${resp.status}`);
+    const r = data.result || {};
+    const notes = [...(r.warnings || []), ...(r.missing || []).map((m) => m.question)];
+    state.raw = data.state;
+    state.profileFlash = r.status === "pending"
+      ? `📝 Guardado parcial: ${notes.join(" ")}`
+      : `✅ Guardado: ${r.summary || ""}${notes.length ? ` · ${notes.join(" ")}` : ""}${["ubicacion", "supermercados", "medios_pago"].includes(id) ? " · Volvé a cotizar para aplicarlo." : ""}`;
+    renderAll();
+  } catch (err) {
+    status.textContent = `❌ ${err.message}`;
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+
+function initProfileBanner() {
+  const box = document.getElementById("profileBanner");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    const toggle = e.target.closest("#profileToggleBtn");
+    if (toggle) {
+      state.profileOpen = !state.profileOpen;
+      renderProfileBanner();
+      return;
+    }
+    const btn = e.target.closest("button[data-action]");
+    if (btn && btn.type === "button") {
+      submitProfileSection(btn.closest("form"), btn.dataset.action);
+    }
+  });
+  box.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitProfileSection(e.target, "set");
+  });
+}
+
 function renderAll() {
+  renderProfileBanner();
   const cityEl = document.getElementById("cityBadge");
   if (cityEl) {
     cityEl.textContent = state.raw?.medios_pago?.location?.city || "Argentina";
@@ -3542,6 +3731,7 @@ function setupEvents() {
 
 if (typeof document !== "undefined") {
   setupEvents();
+  initProfileBanner();
   fetchState().catch((err) => {
     console.error(err);
     showToast("Error cargando datos del servidor.");
@@ -3550,6 +3740,7 @@ if (typeof document !== "undefined") {
 
 export {
   state,
+  profileFormData,
   extractPctFromText,
   extractCapFromText,
   extractMinPurchaseFromText,

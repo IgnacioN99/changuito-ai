@@ -57,7 +57,7 @@ Luego abrí **`http://127.0.0.1:3456`** en tu navegador.
 
 ## ⚙️ Configurar tu Ciudad, Sucursales y Tarjetas
 
-> **Recomendado:** usá `node scripts/super_cli.mjs onboarding` (o pedíselo a tu agente) en lugar de editar los JSON a mano. Cada sección queda marcada como `pending` (valor de ejemplo), `confirmed` u `skipped`.
+> **Recomendado:** usá `node scripts/super_cli.mjs onboarding`, pedíselo a tu agente o completalo desde el panel web (botón **Completar perfil**, aparece mientras haya datos de ejemplo) en lugar de editar los JSON a mano. Cada sección queda marcada como `pending` (valor de ejemplo), `confirmed` u `skipped`.
 
 Tus archivos personales están en `.gitignore` para que puedas hacer `git pull` o enviar PRs sin subir tus tarjetas ni tu historial de compras:
 

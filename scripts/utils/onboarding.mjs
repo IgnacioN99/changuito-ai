@@ -592,3 +592,131 @@ export function setGmail(mp, account) {
   mp.gmail_promo_sources.account = account;
   return mp.gmail_promo_sources;
 }
+
+const USAGE = {
+  ubicacion: 'onboarding set ubicacion --ciudad "<ciudad>" --provincia "<provincia>" --cp <codigo_postal>',
+  supermercados: 'onboarding set supermercados --usa "coto,dia" [--presencial "coto"] [--envio "dia"] [--sin-envio "dia"] [--mayoristas "vital"]',
+  medios_pago: 'onboarding set medios_pago "Galicia Visa Crédito, Mercado Pago" | --agregar "<medio>" | --quitar "<id o nombre>"',
+  membresias: 'onboarding set membresias "comunidad coto, club dia" | "ninguna"',
+  promos: "onboarding set promos --limpiar-ejemplos   (o cargá las reales con promo-card/promo-day y luego 'onboarding confirm promos')",
+  hogar: 'onboarding set hogar --personas 3 --frecuencia <semanal|quincenal|mensual> --dias "sabado"',
+  dieta: 'onboarding set dieta "sin tacc, sin lactosa" | "ninguna"',
+  umbrales: "onboarding set umbrales --marginal 5000 --significativo 10000 --envio 3500",
+  gmail: 'onboarding set gmail --cuenta "<tu_cuenta@gmail.com>"   (o: onboarding skip gmail)',
+};
+
+const filled = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+const orNull = (v) => (filled(v) ? v : null);
+
+/**
+ * Aplica la respuesta del usuario a una sección (la usan el CLI y el panel web).
+ * `data` usa los nombres de los flags del CLI: ciudad, provincia, cp, usa, presencial, envio, sinEnvio, mayoristas,
+ * lista, agregar, quitar, limpiarEjemplos, personas, frecuencia, dias, marginal, significativo, cuenta.
+ * Devuelve { ok, error?, usage?, status, warnings, missing: [{question, command}] }. Modifica y marca `mp`,
+ * pero NO lo persiste (eso lo hace quien llama).
+ */
+export function applySectionUpdate(mp, section, data = {}) {
+  if (!SECTION_IDS.includes(section)) {
+    return { ok: false, error: `Sección inválida '${section}'. Opciones: ${SECTION_IDS.join(", ")}` };
+  }
+  ensureOnboardingState(mp);
+  const fail = () => ({ ok: false, error: "Faltan datos para esta sección.", usage: USAGE[section] });
+  const warnings = [];
+  const missing = [];
+  // Si la sección seguía pendiente, sus valores actuales son DE EJEMPLO: un set parcial no debe confirmarlos.
+  const wasPending = (mp.onboarding.sections[section]?.status ?? "pending") === "pending";
+  let keepPending = false;
+
+  switch (section) {
+    case "ubicacion": {
+      const city = orNull(data.ciudad);
+      const province = orNull(data.provincia);
+      const postalCode = orNull(data.cp);
+      if (!city && !postalCode) return fail();
+      if (!postalCode && wasPending) {
+        // No dejamos el CP/provincia de la plantilla asociados a la ciudad real del usuario.
+        mp.location = mp.location || {};
+        const oldCp = String(mp.location.postal_code ?? "");
+        mp.location.postal_code = null;
+        if (!province) mp.location.province = null;
+        for (const pref of Object.values(mp.store_channel_preferences || {})) {
+          if (pref && oldCp && String(pref.postal_code ?? "") === oldCp) pref.postal_code = null;
+        }
+        keepPending = true;
+        missing.push({ question: "¿Cuál es tu código postal?", command: "node scripts/super_cli.mjs onboarding set ubicacion --cp <codigo_postal>" });
+      } else if (!postalCode) {
+        warnings.push("Falta el código postal: es el que define stock y precios regionales en Carrefour y Día.");
+      }
+      setLocation(mp, { city, province, postalCode });
+      break;
+    }
+    case "supermercados": {
+      const opts = {
+        use: orNull(data.usa) ?? orNull(data.lista),
+        presencial: orNull(data.presencial),
+        envio: orNull(data.envio),
+        sinEnvio: orNull(data.sinEnvio),
+        mayoristas: data.mayoristas ?? null,
+      };
+      if (!opts.use && !opts.presencial && !opts.envio && !opts.sinEnvio && opts.mayoristas === null) return fail();
+      if (wasPending && !opts.use) {
+        keepPending = true;
+        missing.push({ question: "¿En qué súpers comprás?", command: 'node scripts/super_cli.mjs onboarding set supermercados --usa "coto,dia"' });
+      }
+      const { unknown } = setStores(mp, opts);
+      if (unknown.length) {
+        warnings.push(`Sin conector todavía para: ${unknown.join(", ")} (quedan anotados como nota; ver README "Cómo sumar nuevos supermercados").`);
+        mp.user_profile = mp.user_profile || {};
+        mp.user_profile.other_stores = [...new Set([...(mp.user_profile.other_stores || []), ...unknown])];
+      }
+      break;
+    }
+    case "medios_pago": {
+      const value = orNull(data.lista);
+      const add = orNull(data.agregar);
+      const remove = orNull(data.quitar);
+      if (!value && !add && !remove) return fail();
+      // Con la sección pendiente, la lista actual es de EJEMPLO: "agregar" reemplaza en vez de sumarse a la plantilla.
+      const replaceExamples = wasPending && add && !value;
+      const rep = replaceExamples ? setPaymentMethods(mp, { replace: add, remove }) : setPaymentMethods(mp, { replace: value, add, remove });
+      if (replaceExamples) warnings.push("Reemplacé los medios de pago de ejemplo de la plantilla por los que indicaste.");
+      if (rep.unexcluded.length) warnings.push(`Dejé de excluir promos con: ${rep.unexcluded.join(", ")} (el usuario tiene ese medio).`);
+      break;
+    }
+    case "membresias":
+      if (!filled(data.lista)) return fail();
+      setMemberships(mp, data.lista);
+      break;
+    case "promos": {
+      if (!data.limpiarEjemplos) return fail();
+      const r = clearExamplePromos(mp);
+      warnings.push(`Quité ${r.removed} promos de ejemplo del calendario y dejé en 0% ${r.zeroed} reintegros de ejemplo (Neto = Góndola hasta cargar los reales).`);
+      break;
+    }
+    case "hogar":
+      if (!filled(data.personas) && !filled(data.frecuencia) && !filled(data.dias)) return fail();
+      setHousehold(mp, { people: orNull(data.personas), frequency: orNull(data.frecuencia), days: orNull(data.dias) });
+      break;
+    case "dieta":
+      if (!filled(data.lista)) return fail();
+      setDietary(mp, data.lista);
+      if (mp.user_profile.dietary_restrictions.length) {
+        warnings.push("Al cotizar, priorizá variantes compatibles y guardá exclusiones por producto con 'prefer --exclude'.");
+      }
+      break;
+    case "umbrales":
+      if (!filled(data.marginal) && !filled(data.significativo) && !filled(data.envio)) return fail();
+      setThresholds(mp, { marginal: orNull(data.marginal), significant: orNull(data.significativo), shipping: orNull(data.envio) });
+      break;
+    case "gmail": {
+      const account = orNull(data.cuenta) ?? orNull(data.lista);
+      if (!account) return fail();
+      setGmail(mp, account);
+      break;
+    }
+  }
+
+  const status = keepPending ? "pending" : "confirmed";
+  markSection(mp, section, status, data.source ? { source: data.source } : {});
+  return { ok: true, status, warnings, missing };
+}

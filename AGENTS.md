@@ -44,6 +44,7 @@ node scripts/super_cli.mjs purchase --store coto --items "2x leche_entera_sereni
 ## Bootstrap Progresivo del Perfil (Usuario Nuevo)
 - Un clon nuevo arranca con **valores de ejemplo**. El bloque `onboarding` de `context/medios_pago.json` marca cada sección como `pending`, `confirmed` o `skipped`.
 - En Claude Code, el hook `SessionStart` (`.claude/settings.json`) inyecta al inicio de sesión las secciones pendientes y las próximas preguntas. En otros runtimes, `compare`, `prime` y `dias` imprimen un aviso por stderr y `logs/primed_brief.json` incluye `onboarding.next_questions`.
+- **Panel web:** si hay secciones pendientes, `http://127.0.0.1:3456` muestra un aviso y un formulario "Completar perfil" que guarda con la misma lógica que `onboarding set|confirm|skip` (`POST /api/onboarding`). Usuarios que no hablan con un agente también completan su perfil.
 - **Runtimes sin hook de inicio de sesión** (Antigravity/Gemini, Cursor, Codex, etc.): el primer paso de cualquier conversación de compras es `node scripts/super_cli.mjs onboarding --next`.
 - Los agentes completan el perfil con `onboarding set|confirm|skip`, con un máximo de 2 preguntas por respuesta en total (regla 0.3). `compare` respeta los súpers declarados (`store_channel_preferences.<st>.enabled`).
 

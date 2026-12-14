@@ -232,3 +232,39 @@ test("migrate-catalog --strip-shared mueve marcas/políticas al overlay sin camb
   assert.equal(personal.items.zz_legacy.tier_policy, "strict");
   assert.deepEqual(personal.items.zz_legacy.preferred_brands, ["Vieja"]);
 });
+
+test("panel web: POST /api/onboarding guarda la sección con la misma lógica que el CLI", async () => {
+  // Otro test deja el perfil corrupto a propósito: partimos de la plantilla.
+  fs.copyFileSync(tmpFile("context", "medios_pago.example.json"), tmpFile("context", "medios_pago.json"));
+  const { pathToFileURL } = await import("node:url");
+  const http = await import("node:http");
+  // Importa el servidor de la COPIA temporal: BASE_DIR apunta a TMP, nunca al perfil real.
+  const mod = await import(pathToFileURL(tmpFile("scripts", "web_server.mjs")).href);
+  const server = http.createServer(mod.createWebHandler());
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const post = (body) =>
+    fetch(`http://127.0.0.1:${port}/api/onboarding`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then(async (r) => ({ status: r.status, json: await r.json() }));
+  try {
+    let r = await post({ section: "ubicacion", action: "set", data: { ciudad: "Mendoza", provincia: "Mendoza", cp: "5500" } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(readMp().location.postal_code, "5500");
+    assert.equal(readMp().onboarding.sections.ubicacion.status, "confirmed");
+    assert.equal(readMp().onboarding.sections.ubicacion.source, "web");
+    assert.ok(r.json.state.onboarding.sections.find((s) => s.id === "ubicacion").status === "confirmed");
+
+    r = await post({ section: "dieta", action: "skip" });
+    assert.equal(r.status, 200);
+    assert.equal(readMp().onboarding.sections.dieta.status, "skipped");
+
+    r = await post({ section: "hogar", action: "set", data: {} });
+    assert.equal(r.status, 400, "sin datos no se confirma nada");
+    assert.equal(readMp().onboarding.sections.hogar.status, "pending");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
