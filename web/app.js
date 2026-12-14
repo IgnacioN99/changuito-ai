@@ -94,6 +94,26 @@ function stripCitySuffix(branchName) {
   return out;
 }
 
+// Sucursal de Día configurada por el usuario (sin hardcodear direcciones personales).
+function diaBranch() {
+  const raw =
+    state.diaStockCheck?.branch_name ||
+    state.raw?.medios_pago?.store_channel_preferences?.dia?.branch_name ||
+    "";
+  const s = stripCitySuffix(raw);
+  return s || "tu sucursal Día";
+}
+
+// Solo permite links http(s) provenientes de datos de tiendas/API (bloquea javascript:, data:, etc.).
+function safeUrl(u) {
+  try {
+    const x = new URL(String(u || ""), location.origin);
+    return x.protocol === "https:" || x.protocol === "http:" ? x.href : "#";
+  } catch {
+    return "#";
+  }
+}
+
 function showToast(msg) {
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -814,7 +834,9 @@ function evaluateSelections(selections, label, dayKeyOverride = state.dayKey, us
   const comp = state.raw?.comparison;
   const mp = state.raw?.medios_pago || {};
   const rows = comp?.rows || [];
-  const deliveryFeeUnit = Number(mp?.shipping_defaults?.standard_delivery_fee_ars || 3500);
+  const feeSetting = mp?.shipping_defaults?.standard_delivery_fee_ars;
+  const feeRaw = feeSetting === null || feeSetting === undefined || feeSetting === "" ? NaN : Number(feeSetting);
+  const deliveryFeeUnit = Number.isFinite(feeRaw) && feeRaw >= 0 ? feeRaw : 3500;
 
   const byStore = {};
   let foundCount = 0;
@@ -2094,10 +2116,11 @@ function renderHeroAndPlans(plans) {
 }
 
 function renderAvatarHtml(imageUrl, catIcon, altText) {
-  if (imageUrl) {
+  const imgSrc = imageUrl ? safeUrl(imageUrl) : "#";
+  if (imgSrc !== "#") {
     return `
       <div class="prod-avatar">
-        <img src="${esc(imageUrl)}" alt="${esc(altText)}" class="prod-thumb" loading="lazy"
+        <img src="${esc(imgSrc)}" alt="${esc(altText)}" class="prod-thumb" loading="lazy"
              onerror="this.classList.add('hidden'); this.nextElementSibling.classList.remove('hidden');">
         <span class="prod-cat-icon hidden">${catIcon}</span>
         <span class="prod-cat-badge" title="Categoría">${catIcon}</span>
@@ -2167,7 +2190,8 @@ function renderProducts(activePlan) {
     const hasDia = Boolean(activePlan?.activeStores?.includes("dia"));
     quickDiaBtn.classList.toggle("hidden", !hasDia);
     quickDiaBtn.disabled = Boolean(state.diaStockLoading);
-    quickDiaBtn.textContent = state.diaStockLoading ? "⏳ Día 7y40..." : "🔎 Stock Día 7y40";
+    quickDiaBtn.textContent = state.diaStockLoading ? "⏳ Stock Día..." : "🔎 Stock Día";
+    quickDiaBtn.title = `Verificar stock en ${diaBranch()}`;
   }
 
   const filtered = rows
@@ -2217,7 +2241,7 @@ function renderProducts(activePlan) {
         const allowed = isStoreAllowedInShippingMode(st);
         const storePref = state.raw?.medios_pago?.store_channel_preferences?.[st];
         if (!cand) {
-          const missTxt = st === "dia" ? "Sin stock en 7 y 40" : "Sin stock";
+          const missTxt = st === "dia" ? `Sin stock en ${esc(diaBranch())}` : "Sin stock";
           return `
             <button type="button" class="store-chip chip-missing" disabled>
               <div class="chip-top"><span class="chip-store-name">${esc(storeName)}</span></div>
@@ -2253,7 +2277,7 @@ function renderProducts(activePlan) {
                   title="${!allowed ? esc(storePref?.notes || `No realiza envíos en ${getUserCity()}: cambiá a Mixto o Presencial`) : esc(cand.name)}">
             <div class="chip-top">
               <span class="chip-store-name">${esc(storeName)}</span>
-              ${showDetails && cand.image_url ? `<img src="${esc(cand.image_url)}" alt="" class="chip-mini-img" loading="lazy" onerror="this.remove()">` : ""}
+              ${showDetails && cand.image_url && safeUrl(cand.image_url) !== "#" ? `<img src="${esc(safeUrl(cand.image_url))}" alt="" class="chip-mini-img" loading="lazy" onerror="this.remove()">` : ""}
             </div>
             <div class="chip-price-line">
               <span class="chip-price">$${fmtMoney(pricing.subtotal)}</span>
@@ -2434,7 +2458,7 @@ function renderDiaStockBox(diaItems, activePlan) {
 
   let statusHtml = "";
   if (state.diaStockLoading) {
-    statusHtml = `<div class="dia-stock-status">⏳ Consultando stock en tiempo real en Av. 7 Nº 423 (7 y 40)...</div>`;
+    statusHtml = `<div class="dia-stock-status">⏳ Consultando stock en tiempo real en ${esc(diaBranch())}...</div>`;
   } else if (hasMatchedResults) {
     const issueRows = [];
     let okCount = 0;
@@ -2466,14 +2490,14 @@ function renderDiaStockBox(diaItems, activePlan) {
         const icon = r.available_qty > 0 ? "⚠️" : "❌";
         const detail =
           r.available_qty > 0
-            ? `pediste <strong>${it.qty}</strong>, quedan <strong>${r.available_qty}</strong>`
-            : `<strong>sin stock</strong> ahora (pediste ${it.qty})`;
+            ? `pediste <strong>${esc(it.qty)}</strong>, quedan <strong>${esc(r.available_qty)}</strong>`
+            : `<strong>sin stock</strong> ahora (pediste ${esc(it.qty)})`;
         return `
           <div class="dia-stock-warn-row">
             <div class="dia-warn-text">${icon} ${esc(it.product_name)}: ${detail}</div>
             <div class="dia-warn-actions">
-              ${r.available_qty > 0 ? `<button type="button" class="btn-xs-inline" data-dia-adjust-row="${it.row_idx}" data-dia-adjust-qty="${r.available_qty}">Usar ${r.available_qty} u.</button>` : ""}
-              ${alt ? `<button type="button" class="btn-xs-inline" data-dia-move-row="${it.row_idx}" data-dia-move-store="${esc(alt.storeKey)}">Pasar a ${esc(alt.storeName)} ($${fmtMoney(alt.subtotal)})</button>` : ""}
+              ${r.available_qty > 0 ? `<button type="button" class="btn-xs-inline" data-dia-adjust-row="${esc(it.row_idx)}" data-dia-adjust-qty="${esc(r.available_qty)}">Usar ${esc(r.available_qty)} u.</button>` : ""}
+              ${alt ? `<button type="button" class="btn-xs-inline" data-dia-move-row="${esc(it.row_idx)}" data-dia-move-store="${esc(alt.storeKey)}">Pasar a ${esc(alt.storeName)} ($${fmtMoney(alt.subtotal)})</button>` : ""}
             </div>
           </div>
         `;
@@ -2487,13 +2511,13 @@ function renderDiaStockBox(diaItems, activePlan) {
       ${canMoveAll ? `<button type="button" class="btn-xs-inline dia-move-all-btn" data-dia-move-all-issues>🔄 Mover todos los faltantes/parciales a otro súper</button>` : ""}
     `;
   } else {
-    statusHtml = `<div class="dia-stock-hint">Antes de ir a 7 y 40, chequeá en vivo si están todas tus cantidades pedidas.</div>`;
+    statusHtml = `<div class="dia-stock-hint">Antes de ir a ${esc(diaBranch())}, chequeá en vivo si están todas tus cantidades pedidas.</div>`;
   }
 
   return `
     <div class="dia-stock-box">
       <button type="button" class="btn-dia-check" data-check-dia-stock ${state.diaStockLoading ? "disabled" : ""}>
-        ${state.diaStockLoading ? "⏳ Verificando stock en 7 y 40..." : "🔎 Verificar stock ahora en Día 7 y 40"}
+        ${state.diaStockLoading ? `⏳ Verificando stock en ${esc(diaBranch())}...` : `🔎 Verificar stock ahora en ${esc(diaBranch())}`}
       </button>
       ${statusHtml}
     </div>
@@ -2511,9 +2535,9 @@ async function triggerDiaStockCheck(activePlan) {
     state.diaStockCheck = res;
     const s = res?.summary || {};
     if ((s.partial_count || 0) + (s.out_count || 0) > 0) {
-      showToast(`Día 7 y 40: ${s.ok_count} OK, ${s.partial_count} parcial, ${s.out_count} sin stock`);
+      showToast(`Stock en ${diaBranch()}: ${s.ok_count} OK, ${s.partial_count} parcial, ${s.out_count} sin stock`);
     } else {
-      showToast("Día 7 y 40: ¡stock completo para toda tu lista!");
+      showToast(`¡Stock completo en ${diaBranch()} para toda tu lista!`);
     }
   } catch (err) {
     showToast(`Error chequeando stock en Día: ${err.message}`);
@@ -2870,12 +2894,13 @@ function buildWhatsAppSummaryText(activePlan) {
       const dec = b.itemDecisions?.[it.row_idx];
       const volTag = it.applied_vol_label ? ` [${it.applied_vol_label}]` : "";
       const diaChk = st === "dia" ? state.diaStockCheck?.bySku?.[String(it.sku)] : null;
+      const diaLbl = diaChk ? diaBranch() : "";
       const stockTag = diaChk
         ? (diaChk.available_qty >= it.qty
-            ? " [✅ Stock 7y40]"
+            ? ` [✅ Stock en ${diaLbl}]`
             : diaChk.available_qty > 0
-              ? ` [⚠️ Stock 7y40: ${diaChk.available_qty}/${it.qty}]`
-              : " [❌ Sin stock 7y40]")
+              ? ` [⚠️ Stock en ${diaLbl}: ${diaChk.available_qty}/${it.qty}]`
+              : ` [❌ Sin stock en ${diaLbl}]`)
         : "";
       if (b.non_stackable && !b.belowMin && dec?.mode === "card_over_list") {
         const pctInt = Math.round((b.promo?.pct || 0) * 100);
@@ -2999,8 +3024,8 @@ function openCheckoutModal(confirmed) {
             <div class="batches-list">
               ${batches
                 .map((b, i) => `
-                  <a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-batch" data-batch-link="${esc(st)}-${i}">
-                    <span>Paso ${i + 1}: Cargar ${b.count} producto${b.count > 1 ? "s" : ""} <strong>(x${b.qty} u. c/u)</strong> ↗</span>
+                  <a href="${esc(safeUrl(b.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-batch" data-batch-link="${esc(st)}-${i}">
+                    <span>Paso ${i + 1}: Cargar ${esc(b.count)} producto${b.count > 1 ? "s" : ""} <strong>(x${esc(b.qty)} u. c/u)</strong> ↗</span>
                     <span class="batch-done-tag hidden">✓ Abierto</span>
                   </a>
                 `)
@@ -3010,7 +3035,7 @@ function openCheckoutModal(confirmed) {
         `;
       } else if (storeObj.redirect_supported && storeObj.cart_url) {
         footerHtml = `
-          <a href="${esc(storeObj.cart_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-redirect">
+          <a href="${esc(safeUrl(storeObj.cart_url))}" target="_blank" rel="noopener noreferrer" class="btn btn-redirect">
             🛒 Abrir carrito en ${esc(storeObj.store_name)} (${items.length} ítems) ↗
           </a>
           <p class="muted" style="font-size:0.76rem">Se abre en una pestaña nueva con tus productos ya cargados. Solo revisás y comprás.</p>
@@ -3038,7 +3063,7 @@ function openCheckoutModal(confirmed) {
               </div>
               <div id="cotoSyncStatus" class="coto-sync-status hidden"></div>
               <div id="cotoExtraInfo" class="coto-sync-status hidden" style="text-align:left;font-size:0.8rem"></div>
-              <a href="${esc(cotoCartUrl)}" id="cotoOpenLink" target="_blank" rel="noopener noreferrer" class="btn btn-outline-link">
+              <a href="${esc(safeUrl(cotoCartUrl))}" id="cotoOpenLink" target="_blank" rel="noopener noreferrer" class="btn btn-outline-link">
                 Abrir mi carrito en Coto Digital ↗
               </a>
             </div>
@@ -3084,9 +3109,9 @@ function openCheckoutModal(confirmed) {
                   <li class="checkout-item-row ${isChecked ? "checked" : ""}">
                     <label class="checkout-item-left">
                       ${!storeObj.redirect_supported ? `<input type="checkbox" data-check-item="${esc(checkKey)}" ${isChecked ? "checked" : ""}>` : ""}
-                      <span><strong>${it.qty}x</strong> ${esc(it.product_name)} · <strong>$${fmtMoney(it.subtotal)}</strong></span>
+                      <span><strong>${esc(it.qty)}x</strong> ${esc(it.product_name)} · <strong>$${fmtMoney(it.subtotal)}</strong></span>
                     </label>
-                    ${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" class="btn-xs">Abrir ↗</a>` : ""}
+                    ${it.url ? `<a href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener noreferrer" class="btn-xs">Abrir ↗</a>` : ""}
                   </li>
                 `;
               })
@@ -3155,15 +3180,15 @@ function openCheckoutModal(confirmed) {
         }
         if (data.ok) {
           statusBox.className = "coto-sync-status ok";
-          statusBox.innerHTML = `✅ <strong>¡Listo! Se cargaron ${data.added_count}/${data.total_items} productos</strong> en tu cuenta de Coto${data.cleared ? " (carrito previo vaciado)" : ""}. Abrí el carrito abajo (si ya tenías Coto abierto, presioná F5).`;
+          statusBox.innerHTML = `✅ <strong>¡Listo! Se cargaron ${esc(data.added_count)}/${esc(data.total_items)} productos</strong> en tu cuenta de Coto${data.cleared ? " (carrito previo vaciado)" : ""}. Abrí el carrito abajo (si ya tenías Coto abierto, presioná F5).`;
           if (openLink) openLink.classList.add("btn-redirect");
           showToast(`¡Carrito de Coto cargado (${data.added_count} ítems)!`);
         } else if (data.added_count > 0) {
           statusBox.className = "coto-sync-status warn";
           const failedList = (data.failed || [])
-            .map((f) => `<li><strong>${esc(f.name)}</strong> (x${f.qty}): ${esc(f.reason)}</li>`)
+            .map((f) => `<li><strong>${esc(f.name)}</strong> (x${esc(f.qty)}): ${esc(f.reason)}</li>`)
             .join("");
-          statusBox.innerHTML = `⚠️ <strong>Cargados ${data.added_count}/${data.total_items} productos</strong> en tu cuenta de Coto. Sin stock suficiente en tu sucursal:<ul style="margin:6px 0 4px 16px;padding:0">${failedList}</ul><span>Abrí tu carrito abajo (F5 si ya tenías la pestaña abierta).</span>`;
+          statusBox.innerHTML = `⚠️ <strong>Cargados ${esc(data.added_count)}/${esc(data.total_items)} productos</strong> en tu cuenta de Coto. Sin stock suficiente en tu sucursal:<ul style="margin:6px 0 4px 16px;padding:0">${failedList}</ul><span>Abrí tu carrito abajo (F5 si ya tenías la pestaña abierta).</span>`;
           if (openLink) openLink.classList.add("btn-redirect");
           showToast(`Cargados ${data.added_count}/${data.total_items} en Coto (${data.failed_count} sin stock).`);
         } else {
@@ -3206,7 +3231,7 @@ function openCheckoutModal(confirmed) {
             const bands = d.bands
               .map((b) =>
                 b.available
-                  ? `<span style="color:var(--ok,#1a8f4c);font-weight:600">🟢 ${esc(b.band)} (${b.quota})</span>`
+                  ? `<span style="color:var(--ok,#1a8f4c);font-weight:600">🟢 ${esc(b.band)} (${esc(b.quota)})</span>`
                   : `<span class="muted">🔴 ${esc(b.band)}</span>`
               )
               .join(" · ");
@@ -3242,17 +3267,21 @@ function openCheckoutModal(confirmed) {
         infoBox.classList.remove("hidden");
       }
       try {
-        const resp = await fetch("/api/coto/validate", { method: "POST" });
+        const resp = await fetch("/api/coto/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
         const cart = data.cart || {};
         const listHtml = (cart.items || [])
           .slice(0, 12)
-          .map((it) => `<li>${it.quantity}x ${esc(it.name)} — <strong>$${fmtMoney(it.amount)}</strong></li>`)
+          .map((it) => `<li>${esc(it.quantity)}x ${esc(it.name)} — <strong>$${fmtMoney(it.amount)}</strong></li>`)
           .join("");
         if (infoBox) {
           infoBox.className = `coto-sync-status ${data.ok ? "ok" : "warn"}`;
-          infoBox.innerHTML = `${data.ok ? "✅" : "⚠️"} <strong>${esc(data.message || "Carrito leído")}</strong> · <strong>${cart.total_items || 0} ítems ($${fmtMoney(cart.total_amount || 0)})</strong>${listHtml ? `<ul style="margin:6px 0 0 16px;padding:0">${listHtml}</ul>` : ""}`;
+          infoBox.innerHTML = `${data.ok ? "✅" : "⚠️"} <strong>${esc(data.message || "Carrito leído")}</strong> · <strong>${esc(cart.total_items || 0)} ítems ($${fmtMoney(cart.total_amount || 0)})</strong>${listHtml ? `<ul style="margin:6px 0 0 16px;padding:0">${listHtml}</ul>` : ""}`;
         }
       } catch (err) {
         if (infoBox) {
@@ -3320,7 +3349,11 @@ async function runCompareFromEditor() {
     return;
   }
   const includeVital = Boolean(document.getElementById("includeVitalCheckbox")?.checked);
-  const targetStores = includeVital ? [...DEFAULT_STORES, "vital"] : DEFAULT_STORES;
+  // Solo los súpers que el usuario declaró usar (onboarding: store_channel_preferences.<st>.enabled).
+  const storePrefs = state.raw?.medios_pago?.store_channel_preferences || {};
+  const userStores = DEFAULT_STORES.filter((s) => storePrefs[s]?.enabled !== false);
+  const baseStores = userStores.length > 0 ? userStores : DEFAULT_STORES;
+  const targetStores = includeVital ? [...baseStores, "vital"] : baseStores;
   btn.disabled = true;
   btn.textContent = `⏳ Buscando precios en ${targetStores.length} tiendas...`;
   status.textContent = "Consultando catálogos en vivo...";

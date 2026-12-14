@@ -158,12 +158,16 @@ async function cotoRequest(jar, urlPath, { method = "GET", body = null, dynSessC
   return { status: res.status, ok: res.ok, text, json };
 }
 
+const COTO_MAX_ITEMS_PER_SYNC = 100;
+const COTO_MAX_QTY_PER_ITEM = 50;
+
 function normalizeCotoItem(item) {
   const skuId = String(item?.sku || item?.skuId || "").trim();
   const prodId = String(
     item?.product_id || item?.prodId || (skuId ? skuId.replace(/^sku/i, "prod") : "")
   ).trim();
-  const qtyNum = Math.max(1, Math.round(Number(item?.qty || item?.quantity || 1)));
+  const qtyRaw = Math.round(Number(item?.qty || item?.quantity || 1));
+  const qtyNum = Number.isFinite(qtyRaw) ? Math.min(COTO_MAX_QTY_PER_ITEM, Math.max(1, qtyRaw)) : 1;
   return {
     name: String(item?.product_name || item?.requested_name || skuId || "Producto").trim(),
     skuId,
@@ -342,6 +346,13 @@ export async function syncCotoCart({ items = [], clearFirst = false, baseDir = D
   if (normalized.length === 0) {
     const err = new Error("No hay ítems válidos con SKU/Product ID de Coto para cargar.");
     err.code = "COTO_NO_ITEMS";
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (normalized.length > COTO_MAX_ITEMS_PER_SYNC) {
+    const err = new Error(`Máximo ${COTO_MAX_ITEMS_PER_SYNC} productos por carga al carrito de Coto.`);
+    err.code = "COTO_TOO_MANY_ITEMS";
     err.statusCode = 400;
     throw err;
   }

@@ -8,9 +8,10 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ALL_STORES,
+  getActiveStores,
   BASE_DIR,
   CART_REDIRECT_SUPPORT,
   CONFIRMED_CART_PATH,
@@ -123,7 +124,27 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-async function readBodyJson(req, maxBytes = 1024 * 1024) {
+const MAX_ITEMS_PER_REQUEST = 100;
+
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
+
+/**
+ * Hosts/Origins permitidos: solo loopback en el puerto real del socket.
+ * Bloquea DNS rebinding (Host ajeno) y CSRF desde otros sitios (Origin/Sec-Fetch-Site).
+ */
+function allowedHostsFor(port) {
+  return new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
+}
+
+function allowedOriginsFor(port) {
+  return new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`, `http://[::1]:${port}`]);
+}
+
+async function readBodyJson(req, maxBytes = 256 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -157,9 +178,48 @@ function parseItemsText(itemsText) {
 }
 
 export function createWebHandler() {
-  return async (req, res) => {
-    const urlObj = new URL(req.url || "/", "http://127.0.0.1");
+  const handleRequest = async (req, res) => {
+    const port = req.socket?.localPort;
+    const hostHeader = String(req.headers.host || "").toLowerCase();
+    if (!allowedHostsFor(port).has(hostHeader)) {
+      sendJson(res, 403, { ok: false, code: "FORBIDDEN_HOST", error: "Host no permitido." });
+      return;
+    }
+
+    let urlObj;
+    try {
+      urlObj = new URL(req.url || "/", "http://127.0.0.1");
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Bad request");
+      return;
+    }
     const pathname = urlObj.pathname;
+
+    if (pathname.startsWith("/api/")) {
+      const origin = req.headers.origin;
+      if (origin !== undefined && !allowedOriginsFor(port).has(String(origin).toLowerCase())) {
+        sendJson(res, 403, { ok: false, code: "FORBIDDEN_ORIGIN", error: "Origen no permitido." });
+        return;
+      }
+      const fetchSite = req.headers["sec-fetch-site"];
+      if (fetchSite !== undefined && fetchSite !== "same-origin" && fetchSite !== "none") {
+        sendJson(res, 403, { ok: false, code: "FORBIDDEN_ORIGIN", error: "Origen no permitido." });
+        return;
+      }
+    }
+
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      const contentType = String(req.headers["content-type"] || "").toLowerCase();
+      if (!contentType.startsWith("application/json")) {
+        sendJson(res, 415, {
+          ok: false,
+          code: "UNSUPPORTED_MEDIA_TYPE",
+          error: "Content-Type debe ser application/json.",
+        });
+        return;
+      }
+    }
 
     if (req.method === "GET" && pathname === "/api/state") {
       sendJson(res, 200, getFullState());
@@ -174,9 +234,13 @@ export function createWebHandler() {
           sendJson(res, 400, { ok: false, error: "Ingresá al menos un producto para comparar." });
           return;
         }
+        if (rawItems.length > MAX_ITEMS_PER_REQUEST) {
+          sendJson(res, 400, { ok: false, error: `Máximo ${MAX_ITEMS_PER_REQUEST} productos por comparación.` });
+          return;
+        }
         const stores = Array.isArray(body.stores) && body.stores.length > 0
           ? body.stores.filter((s) => SEARCHABLE_STORES.includes(s))
-          : ALL_STORES;
+          : getActiveStores(loadMediosPago());
 
         if (body.saveToListaActual !== false) {
           const nowUtc = new Date().toISOString().replace(/\.\d{3}Z$/, " UTC").replace("T", " ");
@@ -245,6 +309,14 @@ export function createWebHandler() {
       try {
         const body = await readBodyJson(req);
         const items = Array.isArray(body.items) ? body.items : [];
+        if (items.length > MAX_ITEMS_PER_REQUEST) {
+          sendJson(res, 400, {
+            ok: false,
+            code: "COTO_TOO_MANY_ITEMS",
+            error: `Máximo ${MAX_ITEMS_PER_REQUEST} productos por carga al carrito de Coto.`,
+          });
+          return;
+        }
         const result = await syncCotoCart({
           items,
           clearFirst: Boolean(body.clearFirst),
@@ -345,10 +417,21 @@ export function createWebHandler() {
       try {
         const body = await readBodyJson(req);
         const items = Array.isArray(body.items) ? body.items : [];
+        if (items.length > MAX_ITEMS_PER_REQUEST) {
+          sendJson(res, 400, { ok: false, error: `Máximo ${MAX_ITEMS_PER_REQUEST} productos por verificación de stock.` });
+          return;
+        }
         const mp = loadMediosPago();
         const diaPref = mp?.store_channel_preferences?.dia || {};
         const seller = String(diaPref.vtex_seller || "1");
-        const postalCode = String(diaPref.postal_code || mp?.location?.postal_code || "1425");
+        const postalCode = String(diaPref.postal_code || mp?.location?.postal_code || "").trim();
+        if (!postalCode) {
+          sendJson(res, 400, {
+            ok: false,
+            error: "Configurá tu ubicación: node scripts/super_cli.mjs onboarding set ubicacion --cp <CP>",
+          });
+          return;
+        }
         const geoCoordinates = Array.isArray(diaPref.geo_coordinates) ? diaPref.geo_coordinates : undefined;
         const branchName = String(diaPref.branch_name || mp?.location?.dia_branch_name || mp?.location?.city || "Día Online");
 
@@ -466,6 +549,20 @@ export function createWebHandler() {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Not found");
   };
+
+  return async (req, res) => {
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+    try {
+      await handleRequest(req, res);
+    } catch (err) {
+      console.error(`[web] Error interno: ${err?.message || err}`);
+      if (!res.headersSent) {
+        sendJson(res, 500, { ok: false, error: "Error interno" });
+      } else {
+        res.destroy();
+      }
+    }
+  };
 }
 
 export async function startWebServer({ port = 3456, host = "127.0.0.1" } = {}) {
@@ -486,7 +583,15 @@ export async function startWebServer({ port = 3456, host = "127.0.0.1" } = {}) {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isMainModule = (() => {
+  try {
+    return !!process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(path.resolve(process.argv[1]))).href;
+  } catch {
+    return false;
+  }
+})();
+
+if (isMainModule) {
   const portArgIdx = process.argv.indexOf("--port");
   const port = portArgIdx !== -1 && process.argv[portArgIdx + 1]
     ? parseInt(process.argv[portArgIdx + 1], 10)

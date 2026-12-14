@@ -13,6 +13,13 @@ logs/*.json
 logs/*.jsonl
 !logs/*.example.jsonl
 
+# Temporales de escritura atómica y locks (pueden contener una copia del perfil privado)
+*.tmp
+*.lock
+context/.*.tmp
+logs/**/*.tmp
+logs/**/*.lock
+
 # Entorno y sistema operativo
 node_modules/
 .browser_profile/

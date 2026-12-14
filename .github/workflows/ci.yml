@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [20, 22, 24]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Sin conversión CRLF: el chequeo .agents/ <-> .claude/ compara bytes.
+      - name: Desactivar autocrlf
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Sintaxis (node --check)
+        run: |
+          node -e "
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { execFileSync } = require('node:child_process');
+          const files = ['web/app.js'];
+          const walk = (d) => {
+            for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+              const p = path.join(d, e.name);
+              if (e.isDirectory()) walk(p);
+              else if (p.endsWith('.mjs')) files.push(p);
+            }
+          };
+          walk('scripts');
+          for (const f of files) {
+            execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });
+            console.log('ok ' + f);
+          }
+          "
+
+      - name: Sincronización .agents/ -> .claude/
+        run: node scripts/dev/sync_claude_assets.mjs --check
+
+      - name: Tests (offline)
+        run: npm test
+
+      - name: Doctor (offline)
+        run: node scripts/super_doctor.mjs --offline
