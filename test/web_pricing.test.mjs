@@ -32,3 +32,21 @@ test("computeEffectiveItemPricing: sin precio de lista ni promos", () => {
   assert.equal(p.productDiscount, 0);
   assert.equal(p.appliedVolLabel, "");
 });
+
+test("computeEffectiveItemPricing: oferta de góndola real que coincide con el promedio de una promo combinable se respeta", () => {
+  const cand = { price: 7500, list_price: 10000, promos: ["2do al 50% Combinable"] };
+  assert.equal(computeEffectiveItemPricing(cand, 1).subtotal, 7500);
+  assert.equal(computeEffectiveItemPricing(cand, 2).subtotal, 11250);
+});
+
+test("computeEffectiveItemPricing: sin promedio publicado '($X)' no se asume precio promediado", () => {
+  const cand = { price: 6700, list_price: 10000, promos: ["3x2"] };
+  assert.equal(computeEffectiveItemPricing(cand, 1).subtotal, 6700);
+  assert.equal(computeEffectiveItemPricing(cand, 1).preAveraged, false);
+});
+
+test("computeEffectiveItemPricing: promedio publicado con formato argentino '($1.397,50)'", () => {
+  const cand = { price: 1397.5, list_price: 2150, promos: ["70% 2da ($1.397,50) [No acumulable]"] };
+  assert.equal(computeEffectiveItemPricing(cand, 1).subtotal, 2150);
+  assert.equal(computeEffectiveItemPricing(cand, 2).subtotal, 2795);
+});

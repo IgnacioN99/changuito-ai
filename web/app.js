@@ -212,6 +212,14 @@ function parseVolumePromo(promoStr, basePrice = 0) {
   return null;
 }
 
+/** "1397.50" | "1.397,50" | "1397,5" | "2.100" → número. */
+function parsePublishedAmount(raw) {
+  const t = String(raw || "").trim();
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) return Number(t.replace(/\./g, "").replace(",", "."));
+  if (/^\d+,\d+$/.test(t)) return Number(t.replace(",", "."));
+  return Number(t.replace(/,/g, "")) || 0;
+}
+
 function computeEffectiveItemPricing(cand, qty) {
   const shelfPrice = Number(cand.price || 0);
   const rawList = Number(cand.list_price || shelfPrice);
@@ -221,9 +229,17 @@ function computeEffectiveItemPricing(cand, qty) {
   // Algunos súpers (ej. Coto "70% 2da") publican como precio el PROMEDIO de la promo por volumen.
   // En ese caso la promo ya está "adentro" del precio: la base real es el precio de lista y la promo
   // solo aplica si se lleva la cantidad requerida (si no, se descontaría dos veces).
+  // Solo lo damos por promediado si la promo PUBLICA ese promedio "($X)" igual al precio de góndola y no es
+  // combinable: una oferta de góndola real que casualmente coincide con el promedio de un "2do al 50%
+  // Combinable" no debe perderse.
   const preAveraged = rawList > shelfPrice && shelfPrice > 0 && (cand.promos || []).some((pStr) => {
-    const vpList = parseVolumePromo(pStr, listUnit);
-    return Boolean(vpList) && Math.abs(vpList.unit_avg_price - shelfPrice) / shelfPrice < 0.01;
+    const s = String(pStr || "");
+    const combinable = /combinable/i.test(s) || (/acumulable/i.test(s) && !/no\s+acumulable/i.test(s));
+    if (combinable || !parseVolumePromo(s, listUnit)) return false;
+    const m = s.match(/\(\s*\$\s*([\d.,]+)\s*\)/);
+    if (!m) return false;
+    const published = parsePublishedAmount(m[1]);
+    return published > 0 && Math.abs(published - shelfPrice) / shelfPrice < 0.01;
   });
   const unitPrice = preAveraged ? listUnit : shelfPrice;
   const regularSubtotal = Number((unitPrice * qty).toFixed(2));
@@ -4213,7 +4229,13 @@ function setupEvents() {
   modal.addEventListener("keydown", (e) => {
     if (e.key !== "Tab" || modal.classList.contains("hidden")) return;
     const focusables = [...modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select, textarea:not(.hidden), summary, [tabindex]:not([tabindex="-1"])')]
-      .filter((el) => el.getClientRects().length > 0);
+      .filter((el) => el.getClientRects().length > 0)
+      // Lo que está dentro de un <details> cerrado no es alcanzable con Tab (salvo su <summary>):
+      // si quedara como "último", el foco se escaparía del diálogo.
+      .filter((el) => {
+        const closed = el.closest("details:not([open])");
+        return !closed || (el.tagName === "SUMMARY" && el.parentElement === closed);
+      });
     if (focusables.length === 0) return;
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
