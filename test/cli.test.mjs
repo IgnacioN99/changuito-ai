@@ -10,12 +10,17 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let TMP = "";
+let TMP_BASE = "";
+const TMP_ROOT = fs.realpathSync.native(os.tmpdir());
 
 function copyIntoTmp() {
-  // realpath.native expande nombres cortos 8.3 de Windows (ej. C:\Users\RUNNER~1): Node 22.23 en Windows no
-  // carga un script de entrada cuya ruta mezcla un nombre 8.3 con "ñ". Las rutas reales de usuario no tienen
-  // componentes 8.3, y seguimos probando espacios + "ñ", que es lo que importa.
-  TMP = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "changuito con espacio ñ-"));
+  // La carpeta única se crea con nombre ASCII y la ruta con espacios + "ñ" con mkdirSync: en Windows con
+  // Node 22.23, fs.mkdtempSync con un prefijo no-ASCII devuelve una ruta donde después no aparecen los
+  // archivos (MODULE_NOT_FOUND antes de correr código del proyecto). realpath.native expande nombres 8.3
+  // (ej. C:\Users\RUNNER~1). Seguimos probando espacios + "ñ", que es lo que importa.
+  TMP_BASE = fs.mkdtempSync(path.join(TMP_ROOT, "changuito-test-"));
+  TMP = path.join(TMP_BASE, "con espacio ñ");
+  fs.mkdirSync(TMP);
   fs.cpSync(path.join(ROOT, "scripts"), path.join(TMP, "scripts"), { recursive: true });
   fs.cpSync(path.join(ROOT, "web"), path.join(TMP, "web"), { recursive: true });
   fs.copyFileSync(path.join(ROOT, "package.json"), path.join(TMP, "package.json"));
@@ -30,6 +35,8 @@ function copyIntoTmp() {
   for (const f of fs.readdirSync(path.join(ROOT, "logs"))) {
     if (/\.example\.jsonl$/.test(f)) fs.copyFileSync(path.join(ROOT, "logs", f), path.join(TMP, "logs", f));
   }
+  // Falla temprano y claro si la copia no quedó donde creemos (diagnóstico de rutas en Windows).
+  assert.ok(fs.existsSync(path.join(TMP, "scripts", "super_cli.mjs")), `la copia temporal no está en ${TMP}`);
 }
 
 function cli(...args) {
@@ -53,8 +60,8 @@ before(() => {
 });
 
 after(() => {
-  if (TMP && TMP.startsWith(os.tmpdir()) && path.resolve(TMP) !== path.resolve(ROOT)) {
-    fs.rmSync(TMP, { recursive: true, force: true });
+  if (TMP_BASE && TMP_BASE.startsWith(TMP_ROOT) && path.resolve(TMP_BASE) !== path.resolve(ROOT)) {
+    fs.rmSync(TMP_BASE, { recursive: true, force: true });
   }
 });
 
