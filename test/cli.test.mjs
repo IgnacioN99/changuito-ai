@@ -12,7 +12,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 let TMP = "";
 
 function copyIntoTmp() {
-  TMP = fs.mkdtempSync(path.join(os.tmpdir(), "changuito con espacio ñ-"));
+  // realpath.native expande nombres cortos 8.3 de Windows (ej. C:\Users\RUNNER~1): Node 22.23 en Windows no
+  // carga un script de entrada cuya ruta mezcla un nombre 8.3 con "ñ". Las rutas reales de usuario no tienen
+  // componentes 8.3, y seguimos probando espacios + "ñ", que es lo que importa.
+  TMP = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "changuito con espacio ñ-"));
   fs.cpSync(path.join(ROOT, "scripts"), path.join(TMP, "scripts"), { recursive: true });
   fs.cpSync(path.join(ROOT, "web"), path.join(TMP, "web"), { recursive: true });
   fs.copyFileSync(path.join(ROOT, "package.json"), path.join(TMP, "package.json"));
