@@ -21,6 +21,9 @@ context/.*.tmp
 logs/**/*.tmp
 logs/**/*.lock
 
+# Worktrees aislados de agentes (Claude Code)
+.claude/worktrees/
+
 # Entorno y sistema operativo
 node_modules/
 .browser_profile/

@@ -16,6 +16,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { atomicAppendJsonl, atomicWriteJson } from "./utils/atomic_writer.mjs";
 import { activeLessons, addLesson, ensureInsightsSeed, pruneLesson, selectLessonsForBrief } from "./utils/lessons.mjs";
 import * as onboarding from "./utils/onboarding.mjs";
+// Mismo cálculo de precio por ítem que el panel web (promos por cantidad y precios ya promediados).
+import { computeEffectiveItemPricing } from "../web/pricing.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const BASE_DIR = path.resolve(__dirname, "..");
@@ -348,6 +350,11 @@ export function extractUnitMeasure(name) {
   if (["l", "lt", "lts", "litro", "litros"].includes(unit)) return [val, "L"];
   if (["ml", "cc", "cm3"].includes(unit)) return [val / 1000.0, "L"];
   return [null, null];
+}
+
+/** Subtotal real de `qty` unidades de un candidato: aplica promos por cantidad igual que el panel web. */
+export function itemSubtotal(cand, qty) {
+  return computeEffectiveItemPricing(cand, qty).subtotal;
 }
 
 export function parseVolumePromo(promoStr, basePrice = 0) {
@@ -1513,8 +1520,8 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
 
       savingsPerStore[st] = bestSav;
 
-      const subPref = Number((bestPref.price * qty).toFixed(2));
-      const subSav = Number((bestSav.price * qty).toFixed(2));
+      const subPref = itemSubtotal(bestPref, qty);
+      const subSav = itemSubtotal(bestSav, qty);
       storeTotals[st].total = Number((storeTotals[st].total + subPref).toFixed(2));
       storeTotals[st].savings_total = Number((storeTotals[st].savings_total + subSav).toFixed(2));
       storeTotals[st].found_count += 1;
@@ -1615,7 +1622,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
       for (const s of subsetStores) {
         const cand = row[rowKey]?.[s];
         if (!cand) continue;
-        const sub = Number((cand.price * q).toFixed(2));
+        const sub = itemSubtotal(cand, q);
         const blob = normalizeText(`${cand.name || ""} ${cand.brand || ""}`);
         const hasPref =
           rowKey !== "stores" ||
@@ -1691,7 +1698,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
       const row = comparisonRows.find((r) => r.requested.display_name === itemB.requested_name);
       const candA = row?.[rowKey]?.[storeA];
       if (candA) {
-        const subA = Number((candA.price * itemB.qty).toFixed(2));
+        const subA = itemSubtotal(candA, itemB.qty);
         const priceDiff = subA - itemB.subtotal;
         candidatesToShift.push({
           row,
@@ -1847,7 +1854,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
                 unit_price: prod.unit_price,
                 unit_base: prod.unit_base,
                 promos: prod.promos || [],
-                subtotal: Number((prod.price * row.requested.qty).toFixed(2)),
+                subtotal: itemSubtotal(prod, row.requested.qty),
               }
             : null,
         ])
@@ -2069,7 +2076,7 @@ export function printMarkdownComparison(report, stores) {
         cells.push("❌ Sin stock/match");
         continue;
       }
-      const sub = prod.price * qty;
+      const sub = itemSubtotal(prod, qty);
       const targetEanSet = row.target_eans?.length ? row.target_eans : ean !== "-" ? [ean] : [];
       const blob = normalizeText(`${prod.name || ""} ${prod.brand || ""}`);
       const matchesPref =
@@ -2147,7 +2154,7 @@ export function printMarkdownComparison(report, stores) {
     for (const [st, prod] of Object.entries(row.stores)) {
       if (!prod || !prod.promos?.length) continue;
       for (const pStr of prod.promos) {
-        const vp = parseVolumePromo(pStr, prod.price);
+        const vp = parseVolumePromo(pStr, computeEffectiveItemPricing(prod, 1).unitPrice);
         if (vp) {
           const dedupeKey = `${req.display_name}|${st}|${vp.label}`;
           if (seenVolumeKeys.has(dedupeKey)) continue;

@@ -50,3 +50,17 @@ test("computeEffectiveItemPricing: promedio publicado con formato argentino '($1
   assert.equal(computeEffectiveItemPricing(cand, 1).subtotal, 2150);
   assert.equal(computeEffectiveItemPricing(cand, 2).subtotal, 2795);
 });
+
+test("CLI y panel web calculan el mismo subtotal (módulo compartido web/pricing.js)", async () => {
+  const { itemSubtotal } = await import("../scripts/super_cli.mjs");
+  const cases = [
+    [{ price: 1397.5, list_price: 2150, promos: ["70% 2da ($1397.50) [No acumulable]"] }, [1, 2, 3]],
+    [{ price: 6985, list_price: 12700, promos: ["2do al 50% Combinable"] }, [1, 2, 3]],
+    [{ price: 7500, list_price: 10000, promos: ["2do al 50% Combinable"] }, [1, 2]],
+    [{ price: 2200 }, [1, 4]],
+  ];
+  for (const [cand, qtys] of cases) {
+    for (const q of qtys) assert.equal(itemSubtotal(cand, q), computeEffectiveItemPricing(cand, q).subtotal, `${JSON.stringify(cand)} x${q}`);
+  }
+  assert.equal(itemSubtotal(cases[0][0], 3), 4945, "yogur Coto: 2 con promo + 1 a precio de lista");
+});
