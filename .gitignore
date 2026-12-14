@@ -7,11 +7,22 @@
 context/medios_pago.json
 context/preferencias.md
 context/lista_actual.md
+context/catalogo_personal.json
 
 # Historial, snapshots, perfil de consumo y cachés locales
 logs/*.json
 logs/*.jsonl
 !logs/*.example.jsonl
+
+# Temporales de escritura atómica y locks (pueden contener una copia del perfil privado)
+*.tmp
+*.lock
+context/.*.tmp
+logs/**/*.tmp
+logs/**/*.lock
+
+# Worktrees aislados de agentes (Claude Code)
+.claude/worktrees/
 
 # Entorno y sistema operativo
 node_modules/

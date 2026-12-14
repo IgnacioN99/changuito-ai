@@ -1,6 +1,7 @@
 {
   "name": "changuito-ai",
   "version": "2.4.0",
+  "private": true,
   "description": "Agente y Optimizador de Compras Multi-Supermercado para Argentina en Node.js (Coto, Carrefour, Día, MásOnline, Disco + Mayoristas, 0 dependencias externas)",
   "license": "MIT",
   "type": "module",
@@ -19,6 +20,7 @@
   ],
   "scripts": {
     "setup": "node scripts/super_cli.mjs setup",
+    "onboarding": "node scripts/super_cli.mjs onboarding",
     "compare": "node scripts/super_cli.mjs compare --file context/lista_actual.md",
     "web": "node scripts/super_cli.mjs web",
     "promos": "node scripts/super_cli.mjs promos",
@@ -33,6 +35,9 @@
     "learn": "node scripts/super_cli.mjs learn",
     "history": "node scripts/super_cli.mjs history",
     "doctor": "node scripts/super_doctor.mjs",
-    "sync": "node scripts/dev/sync_claude_assets.mjs"
+    "sync": "node scripts/dev/sync_claude_assets.mjs",
+    "test": "node --test",
+    "check": "node scripts/dev/sync_claude_assets.mjs --check && node --test",
+    "doctor:offline": "node scripts/super_doctor.mjs --offline"
   }
 }

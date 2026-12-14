@@ -12,15 +12,22 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { atomicAppendJsonl, atomicWriteJson } from "./utils/atomic_writer.mjs";
 import { activeLessons, addLesson, ensureInsightsSeed, pruneLesson, selectLessonsForBrief } from "./utils/lessons.mjs";
+import * as onboarding from "./utils/onboarding.mjs";
+// Mismo cálculo de precio por ítem que el panel web (promos por cantidad y precios ya promediados).
+import { computeEffectiveItemPricing } from "../web/pricing.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const BASE_DIR = path.resolve(__dirname, "..");
 export const CONTEXT_DIR = path.join(BASE_DIR, "context");
 export const LOGS_DIR = path.join(BASE_DIR, "logs");
 export const CATALOG_PATH = path.join(CONTEXT_DIR, "catalogo_canonico.json");
+// Overlay personal (ignorado por Git): marcas, políticas, notas e ítems propios del usuario.
+export const PERSONAL_CATALOG_PATH = path.join(CONTEXT_DIR, "catalogo_personal.json");
+// Campos de decisión personales: nunca viven en el catálogo compartido.
+export const PERSONAL_CATALOG_FIELDS = ["tier_policy", "preferred_brands", "acceptable_brands", "decision_notes"];
 export const MEDIOS_PAGO_PATH = path.join(CONTEXT_DIR, "medios_pago.json");
 export const PREFERENCIAS_PATH = path.join(CONTEXT_DIR, "preferencias.md");
 export const SNAPSHOTS_PATH = path.join(LOGS_DIR, "price_snapshots.jsonl");
@@ -195,30 +202,126 @@ export const STORE_NAMES = {
   maxiconsumo: "Mayorista Maxiconsumo",
 };
 
-export function loadMediosPago() {
-  ensureBootstrapContext();
-  if (fs.existsSync(MEDIOS_PAGO_PATH)) {
-    try {
-      return JSON.parse(fs.readFileSync(MEDIOS_PAGO_PATH, "utf8"));
-    } catch {}
+/**
+ * Lee un JSON del perfil/catálogo. Si no existe devuelve una copia del `fallback`; si existe pero está mal
+ * formado lanza un error claro (code INVALID_PROFILE_JSON) para que NUNCA se sobrescriba con valores por defecto.
+ */
+export function readJsonFile(p, fallback) {
+  let raw;
+  try {
+    raw = fs.readFileSync(p, "utf8");
+  } catch (err) {
+    if (err && err.code === "ENOENT") return structuredClone(fallback);
+    throw err;
   }
-  return {
-    owned_payment_methods: [],
-    owned_memberships: [],
-    excluded_promo_keywords: [],
-    theoretical_card_promos: {},
-  };
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      const e = new Error(
+        `${path.relative(BASE_DIR, p)} tiene JSON inválido (${err.message}); corregilo o restaurá desde la plantilla .example`
+      );
+      e.code = "INVALID_PROFILE_JSON";
+      e.file = p;
+      throw e;
+    }
+    throw err;
+  }
+}
+
+const DEFAULT_MEDIOS_PAGO = {
+  owned_payment_methods: [],
+  owned_memberships: [],
+  excluded_promo_keywords: [],
+  theoretical_card_promos: {},
+};
+
+/** Devuelve { mp, fromFile }: `fromFile` es true solo si el perfil se leyó y parseó desde disco. */
+function readMediosPago() {
+  ensureBootstrapContext();
+  const fromFile = fs.existsSync(MEDIOS_PAGO_PATH);
+  const mp = readJsonFile(MEDIOS_PAGO_PATH, DEFAULT_MEDIOS_PAGO);
+  return { mp: mp && typeof mp === "object" ? mp : structuredClone(DEFAULT_MEDIOS_PAGO), fromFile };
+}
+
+export function loadMediosPago() {
+  return readMediosPago().mp;
+}
+
+/** Lectura best-effort para los conectores de búsqueda: sin bootstrap (no crea archivos) y sin lanzar. */
+function peekMediosPago() {
+  try {
+    return readJsonFile(MEDIOS_PAGO_PATH, DEFAULT_MEDIOS_PAGO) || {};
+  } catch {
+    return {};
+  }
 }
 
 export function saveMediosPago(medios) {
   atomicWriteJson(MEDIOS_PAGO_PATH, medios);
 }
 
-export function isPromoAllowed(promoText) {
+/** Carga medios_pago.json garantizando el bloque `onboarding` (migra una vez y persiste si hizo falta). */
+export function loadProfileWithOnboarding() {
+  const { mp, fromFile } = readMediosPago();
+  const { changed } = onboarding.ensureOnboardingState(mp);
+  // Solo persistimos si el archivo existía y se parseó bien: el objeto por defecto nunca pisa un archivo.
+  if (changed && fromFile) saveMediosPago(mp);
+  return mp;
+}
+
+/** Supermercados que el usuario declaró usar (`store_channel_preferences.<st>.enabled !== false`). */
+export function getActiveStores(mp = loadMediosPago()) {
+  const prefs = mp?.store_channel_preferences || {};
+  const active = ALL_STORES.filter((st) => prefs[st]?.enabled !== false);
+  return active.length > 0 ? active : ALL_STORES;
+}
+
+/**
+ * Aviso cuando el perfil todavía tiene valores de ejemplo. Siempre va a stderr (no rompe --json en stdout);
+ * con `{ stdout: true }` también se imprime en stdout para que los agentes que solo leen stdout lo vean.
+ */
+export function printOnboardingNotice({ stdout = false } = {}) {
+  try {
+    const msg = onboarding.onboardingNotice(loadProfileWithOnboarding());
+    if (msg) {
+      console.error(msg);
+      if (stdout) console.log(msg);
+    }
+  } catch (err) {
+    if (err?.code === "INVALID_PROFILE_JSON") throw err;
+  }
+}
+
+const PROMOS_PENDING_HINT =
+  "💡 La sección promos sigue con ejemplos: si ya cargaste las reales, corré `onboarding set promos --limpiar-ejemplos` y `onboarding confirm promos`.";
+
+function isSectionPending(mp, id) {
+  return (mp?.onboarding?.sections?.[id]?.status ?? "pending") === "pending";
+}
+
+// Caché perezosa de excluded_promo_keywords (se relee solo si cambia el mtime del archivo; sin escrituras).
+let excludedPromoCache = { mtimeMs: null, keywords: [] };
+function getExcludedPromoKeywords() {
+  let mtimeMs = -1;
+  try {
+    mtimeMs = fs.statSync(MEDIOS_PAGO_PATH).mtimeMs;
+  } catch {}
+  if (excludedPromoCache.mtimeMs !== mtimeMs) {
+    let keywords = [];
+    try {
+      keywords = readJsonFile(MEDIOS_PAGO_PATH, {})?.excluded_promo_keywords || [];
+    } catch {}
+    excludedPromoCache = { mtimeMs, keywords };
+  }
+  return excludedPromoCache.keywords;
+}
+
+export function isPromoAllowed(promoText, mp = null) {
   if (!promoText) return false;
-  const mp = loadMediosPago();
   const norm = String(promoText).toLowerCase();
-  for (const exc of mp.excluded_promo_keywords || []) {
+  const excluded = mp ? mp.excluded_promo_keywords || [] : getExcludedPromoKeywords();
+  for (const exc of excluded) {
     if (norm.includes(String(exc).toLowerCase())) return false;
   }
   return true;
@@ -247,6 +350,11 @@ export function extractUnitMeasure(name) {
   if (["l", "lt", "lts", "litro", "litros"].includes(unit)) return [val, "L"];
   if (["ml", "cc", "cm3"].includes(unit)) return [val / 1000.0, "L"];
   return [null, null];
+}
+
+/** Subtotal real de `qty` unidades de un candidato: aplica promos por cantidad igual que el panel web. */
+export function itemSubtotal(cand, qty) {
+  return computeEffectiveItemPricing(cand, qty).subtotal;
 }
 
 export function parseVolumePromo(promoStr, basePrice = 0) {
@@ -406,7 +514,7 @@ export async function searchVtex(storeKey, { query = "", ean = "", limit = 8 } =
   // En Carrefour y Día filtramos disponibilidad real por código postal / seller configurado via simulación VTEX:
   if ((storeKey === "carrefour" || storeKey === "dia") && results.length > 0) {
     try {
-      const mp = loadMediosPago();
+      const mp = peekMediosPago();
       const storePref = mp?.store_channel_preferences?.[storeKey] || {};
       const postalCode = String(storePref?.postal_code || mp?.location?.postal_code || "").trim();
       const targetSeller = storeKey === "dia" && storePref?.vtex_seller ? String(storePref.vtex_seller) : null;
@@ -522,7 +630,7 @@ export async function searchCotoConstructor({ query = "", ean = "", limit = 8, b
   const term = String(ean || query || "").trim();
   if (!term) return [];
   const normBranch = normalizeCotoBranchId(
-    branchId || loadMediosPago()?.store_channel_preferences?.coto?.branch_id || ""
+    branchId || peekMediosPago()?.store_channel_preferences?.coto?.branch_id || ""
   );
   const params = new URLSearchParams({
     key: COTO_CONSTRUCTOR_KEY,
@@ -866,35 +974,55 @@ export async function searchAllStores({ query = "", ean = "", stores = ALL_STORE
   return Object.fromEntries(entries);
 }
 
+const EMPTY_CATALOG = { items: {}, global_exclude_terms: [] };
+const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Catálogo compartido (versionado en Git): EAN-13, nombres, alias, búsquedas y filtros de matching. */
+export function loadSharedCatalog() {
+  return readJsonFile(CATALOG_PATH, EMPTY_CATALOG) || structuredClone(EMPTY_CATALOG);
+}
+
+/** Overlay personal (ignorado por Git). Cada ítem guarda solo los campos que difieren del compartido. */
+export function loadPersonalCatalog() {
+  const p = readJsonFile(PERSONAL_CATALOG_PATH, EMPTY_CATALOG) || structuredClone(EMPTY_CATALOG);
+  p.items = p.items || {};
+  p.global_exclude_terms = p.global_exclude_terms || [];
+  return p;
+}
+
+/** Catálogo efectivo = compartido ⊕ personal (campo a campo) + perfiles de consumo locales. */
 export function loadCatalog() {
-  let cat = { items: {}, global_exclude_terms: [] };
-  if (fs.existsSync(CATALOG_PATH)) {
-    try {
-      cat = JSON.parse(fs.readFileSync(CATALOG_PATH, "utf8"));
-    } catch {}
+  const shared = loadSharedCatalog();
+  const personal = loadPersonalCatalog();
+  const items = {};
+  for (const key of new Set([...Object.keys(shared.items || {}), ...Object.keys(personal.items)])) {
+    items[key] = { ...(shared.items?.[key] || {}), ...(personal.items[key] || {}) };
   }
-  if (fs.existsSync(CONSUMPTION_PROFILES_PATH)) {
-    try {
-      const profiles = JSON.parse(fs.readFileSync(CONSUMPTION_PROFILES_PATH, "utf8")) || {};
-      for (const [k, cp] of Object.entries(profiles)) {
-        if (cat.items?.[k] && cp && typeof cp === "object") {
-          cat.items[k].consumption_profile = cp;
-        }
-      }
-    } catch {}
+  const cat = {
+    ...shared,
+    items,
+    global_exclude_terms: [...new Set([...(shared.global_exclude_terms || []), ...personal.global_exclude_terms])],
+  };
+  const profiles = readJsonFile(CONSUMPTION_PROFILES_PATH, {}) || {};
+  for (const [k, cp] of Object.entries(profiles)) {
+    if (cat.items[k] && cp && typeof cp === "object") {
+      cat.items[k].consumption_profile = cp;
+    }
   }
   return cat;
 }
 
+/**
+ * Persiste el catálogo efectivo SIN tocar el compartido: lo que difiere de context/catalogo_canonico.json
+ * va a context/catalogo_personal.json y los perfiles de consumo a logs/consumption_profiles.json.
+ */
 export function saveCatalog(catalog) {
-  const cleanItems = {};
-  let existingProfiles = {};
-  if (fs.existsSync(CONSUMPTION_PROFILES_PATH)) {
-    try {
-      existingProfiles = JSON.parse(fs.readFileSync(CONSUMPTION_PROFILES_PATH, "utf8")) || {};
-    } catch {}
-  }
+  // Si algún archivo existe pero está corrupto, readJsonFile lanza y no se pisa nada.
+  const existingProfiles = readJsonFile(CONSUMPTION_PROFILES_PATH, {}) || {};
+  const shared = loadSharedCatalog();
+  const prevPersonal = loadPersonalCatalog();
   let hasProfileUpdates = false;
+  const personalItems = {};
   for (const [k, entry] of Object.entries(catalog.items || {})) {
     const copy = { ...entry };
     if (copy.consumption_profile) {
@@ -902,13 +1030,68 @@ export function saveCatalog(catalog) {
       hasProfileUpdates = true;
       delete copy.consumption_profile;
     }
-    cleanItems[k] = copy;
+    const sh = shared.items?.[k];
+    if (!sh) {
+      personalItems[k] = copy;
+      continue;
+    }
+    const prev = prevPersonal.items[k] || {};
+    const diff = {};
+    for (const [f, v] of Object.entries(copy)) {
+      // Un campo que el usuario ya fijó se conserva aunque hoy coincida con el compartido.
+      if (f in prev || !sameJson(v, sh[f])) diff[f] = v;
+    }
+    if (Object.keys(diff).length > 0) personalItems[k] = diff;
+  }
+  for (const [k, v] of Object.entries(prevPersonal.items)) {
+    if (!(k in personalItems) && !(k in (catalog.items || {}))) personalItems[k] = v;
   }
   if (hasProfileUpdates) {
     fs.mkdirSync(LOGS_DIR, { recursive: true });
     atomicWriteJson(CONSUMPTION_PROFILES_PATH, existingProfiles);
   }
-  atomicWriteJson(CATALOG_PATH, { ...catalog, items: cleanItems });
+  const sharedGlobal = new Set(shared.global_exclude_terms || []);
+  const nextPersonal = {
+    description:
+      "Catálogo PERSONAL (ignorado por Git): tus marcas, políticas y productos propios. Se mezcla sobre context/catalogo_canonico.json. Editalo con 'prefer' / 'learn'.",
+    global_exclude_terms: (catalog.global_exclude_terms || []).filter((t) => !sharedGlobal.has(t)),
+    items: personalItems,
+  };
+  const hadFile = fs.existsSync(PERSONAL_CATALOG_PATH);
+  if (!hadFile && Object.keys(personalItems).length === 0 && nextPersonal.global_exclude_terms.length === 0) return;
+  if (hadFile && sameJson(nextPersonal.items, prevPersonal.items) && sameJson(nextPersonal.global_exclude_terms, prevPersonal.global_exclude_terms)) return;
+  atomicWriteJson(PERSONAL_CATALOG_PATH, nextPersonal);
+}
+
+/**
+ * Mueve los campos personales (marcas, políticas, notas) que estén en el catálogo compartido al overlay
+ * personal. Con stripShared=true además los quita del compartido (uso del mantenedor antes de publicar).
+ */
+export function migratePersonalCatalogFields({ stripShared = false } = {}) {
+  const shared = loadSharedCatalog();
+  const personal = loadPersonalCatalog();
+  let moved = 0;
+  let items = 0;
+  for (const [k, entry] of Object.entries(shared.items || {})) {
+    const fields = PERSONAL_CATALOG_FIELDS.filter((f) => f in entry);
+    if (fields.length === 0) continue;
+    const target = (personal.items[k] = personal.items[k] || {});
+    let touched = false;
+    for (const f of fields) {
+      if (!(f in target)) {
+        target[f] = entry[f];
+        moved += 1;
+        touched = true;
+      }
+      if (stripShared) delete entry[f];
+    }
+    if (touched) items += 1;
+  }
+  personal.description =
+    "Catálogo PERSONAL (ignorado por Git): tus marcas, políticas y productos propios. Se mezcla sobre context/catalogo_canonico.json. Editalo con 'prefer' / 'learn'.";
+  atomicWriteJson(PERSONAL_CATALOG_PATH, personal);
+  if (stripShared) atomicWriteJson(CATALOG_PATH, shared);
+  return { moved, items };
 }
 
 export function passesFilters(candidate, { mustContain = [], excludeTerms = [] } = {}) {
@@ -987,9 +1170,10 @@ export function scoreCandidate(
 }
 
 export function parseLineQty(rawText) {
-  let clean = rawText.trim().replace(/^(?:[-*•]+(?:\s*\[[ xX]\])?|\d+[.)])\s*/, "").trim();
+  let clean = String(rawText || "").trim().replace(/^(?:[-*•]+(?:\s*\[[ xX]\])?|\d+[.)](?=\s))\s*/, "").trim();
   let qty = 1;
-  const mQty = clean.match(/^(\d+)\s*(?:x|un|unidades|paquetes|botellas|cajas|sach[eé]ts?)?\b\s*(.+)$/i);
+  // `(?![.,/]\d)` evita tomar "2.5 kg", "1,5L" o "1/2 kg" como cantidad de unidades.
+  const mQty = clean.match(/^(\d+)(?![.,/]\d)\s*(?:x|un|unidades|paquetes|botellas|cajas|sach[eé]ts?)?\b\s*(.+)$/i);
   if (mQty) {
     const possibleQty = parseInt(mQty[1], 10);
     const rest = mQty[2].trim();
@@ -1049,6 +1233,8 @@ export function resolveCanonicalItem(rawLine, catalog) {
       must_contain: bestEntry.must_contain || [],
       exclude_terms: [...globalExclude, ...(bestEntry.exclude_terms || [])],
       decision_notes: bestEntry.decision_notes || "",
+      // Sin tier_policy propio = el usuario todavía no definió su criterio para este producto.
+      has_rule: Boolean(bestEntry.tier_policy),
     };
   }
 
@@ -1066,6 +1252,19 @@ export function resolveCanonicalItem(rawLine, catalog) {
     exclude_terms: [...globalExclude],
     decision_notes: "",
   };
+}
+
+/**
+ * Interpreta montos en formato argentino: "2.100" -> 2100, "1.234,50" -> 1234.5, "12,5" -> 12.5, "$ 3.450" -> 3450.
+ * Devuelve NaN si está vacío o no es un número.
+ */
+export function parseArsAmount(str) {
+  if (str === null || str === undefined) return NaN;
+  const s = String(str).replace(/\$/g, "").replace(/\s+/g, "");
+  if (!s) return NaN;
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) return parseFloat(s.replace(/\./g, "").replace(",", "."));
+  if (/^\d+,\d{1,2}$/.test(s)) return parseFloat(s.replace(",", "."));
+  return parseFloat(s);
 }
 
 export const fmtMoney = (n, decimals = 0) =>
@@ -1094,7 +1293,10 @@ export function calcTheoreticalNet(storeKey, grossSubtotal, mp) {
 
 export function computeComboMetrics(combo, mp) {
   if (!combo) return null;
-  const shippingFee = Number(mp?.shipping_defaults?.standard_delivery_fee_ars || 3500);
+  // Un envío de $0 (gratis) es válido: solo usamos 3500 si el valor falta o no es un número >= 0.
+  const rawFee = mp?.shipping_defaults?.standard_delivery_fee_ars;
+  const feeNum = rawFee === null || rawFee === undefined || rawFee === "" ? NaN : Number(rawFee);
+  const shippingFee = Number.isFinite(feeNum) && feeNum >= 0 ? feeNum : 3500;
   let totalNeto = 0;
   let totalReintegro = 0;
   const warnings = [];
@@ -1128,7 +1330,7 @@ export function computeComboMetrics(combo, mp) {
 export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLearnEan = true) {
   const catalog = loadCatalog();
   const mp = loadMediosPago();
-  let catalogDirty = false;
+  const learnedEans = new Map();
   const resolvedList = rawItems.filter((x) => x.trim()).map((x) => resolveCanonicalItem(x, catalog));
 
   const comparisonRows = [];
@@ -1208,7 +1410,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
         if (autoLearnEan && reqItem.canonical_key && catalog.items?.[reqItem.canonical_key]) {
           if (!catalog.items[reqItem.canonical_key].ean) {
             catalog.items[reqItem.canonical_key].ean = discoveredEan;
-            catalogDirty = true;
+            learnedEans.set(reqItem.canonical_key, discoveredEan);
           }
         }
         const missingEanStores = stores.filter(
@@ -1318,8 +1520,8 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
 
       savingsPerStore[st] = bestSav;
 
-      const subPref = Number((bestPref.price * qty).toFixed(2));
-      const subSav = Number((bestSav.price * qty).toFixed(2));
+      const subPref = itemSubtotal(bestPref, qty);
+      const subSav = itemSubtotal(bestSav, qty);
       storeTotals[st].total = Number((storeTotals[st].total + subPref).toFixed(2));
       storeTotals[st].savings_total = Number((storeTotals[st].savings_total + subSav).toFixed(2));
       storeTotals[st].found_count += 1;
@@ -1351,9 +1553,10 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
       }
     }
 
-    if (!reqItem.canonical_key) {
+    if (!reqItem.canonical_key || reqItem.has_rule === false) {
       unknownItems.push({
         raw: reqItem.raw,
+        canonical_key: reqItem.canonical_key || null,
         display_name: reqItem.display_name,
         sample_options: sampleOptionsForUnknown,
       });
@@ -1368,7 +1571,18 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
     });
   }
 
-  if (catalogDirty) saveCatalog(catalog);
+  if (learnedEans.size > 0) {
+    // Releemos el catálogo FRESCO para no revertir cambios de prefer/learn hechos mientras cotizábamos.
+    const fresh = loadCatalog();
+    let dirty = false;
+    for (const [k, e] of learnedEans) {
+      if (fresh.items?.[k] && !fresh.items[k].ean) {
+        fresh.items[k].ean = e;
+        dirty = true;
+      }
+    }
+    if (dirty) saveCatalog(fresh);
+  }
 
   function buildComboItem(req, cand, qty, sub) {
     return {
@@ -1408,7 +1622,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
       for (const s of subsetStores) {
         const cand = row[rowKey]?.[s];
         if (!cand) continue;
-        const sub = Number((cand.price * q).toFixed(2));
+        const sub = itemSubtotal(cand, q);
         const blob = normalizeText(`${cand.name || ""} ${cand.brand || ""}`);
         const hasPref =
           rowKey !== "stores" ||
@@ -1484,7 +1698,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
       const row = comparisonRows.find((r) => r.requested.display_name === itemB.requested_name);
       const candA = row?.[rowKey]?.[storeA];
       if (candA) {
-        const subA = Number((candA.price * itemB.qty).toFixed(2));
+        const subA = itemSubtotal(candA, itemB.qty);
         const priceDiff = subA - itemB.subtotal;
         candidatesToShift.push({
           row,
@@ -1508,6 +1722,15 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
 
     if (currentSub + accumulated >= minRequired) {
       const newCombo = JSON.parse(JSON.stringify(baseCombo));
+      if (!newCombo.breakdown[storeA]) {
+        newCombo.breakdown[storeA] = {
+          store_key: storeA,
+          store_name: STORE_NAMES[storeA] || storeA,
+          subtotal: 0,
+          items_count: 0,
+          items: [],
+        };
+      }
       for (const shift of toShift) {
         newCombo.breakdown[storeB].items = newCombo.breakdown[storeB].items.filter(
           (it) => it.requested_name !== shift.itemB.requested_name
@@ -1522,11 +1745,19 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
           (newCombo.breakdown[storeA].subtotal + shift.subA).toFixed(2)
         );
       }
-      newCombo.total = Number(
-        (newCombo.breakdown[storeA].subtotal + newCombo.breakdown[storeB].subtotal).toFixed(2)
-      );
       newCombo.breakdown[storeA].items_count = newCombo.breakdown[storeA].items.length;
       newCombo.breakdown[storeB].items_count = newCombo.breakdown[storeB].items.length;
+      if (newCombo.breakdown[storeB].items_count === 0) {
+        delete newCombo.breakdown[storeB];
+      }
+      newCombo.store_keys = Object.keys(newCombo.breakdown);
+      newCombo.stores_used = newCombo.store_keys.map((s) => STORE_NAMES[s] || s);
+      newCombo.stores_count = newCombo.store_keys.length;
+      newCombo.total = Number(
+        Object.values(newCombo.breakdown)
+          .reduce((acc, b) => acc + b.subtotal, 0)
+          .toFixed(2)
+      );
 
       const metricsBase = computeComboMetrics(baseCombo, mp);
       const metricsNew = computeComboMetrics(newCombo, mp);
@@ -1623,7 +1854,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
                 unit_price: prod.unit_price,
                 unit_base: prod.unit_base,
                 promos: prod.promos || [],
-                subtotal: Number((prod.price * row.requested.qty).toFixed(2)),
+                subtotal: itemSubtotal(prod, row.requested.qty),
               }
             : null,
         ])
@@ -1845,7 +2076,7 @@ export function printMarkdownComparison(report, stores) {
         cells.push("❌ Sin stock/match");
         continue;
       }
-      const sub = prod.price * qty;
+      const sub = itemSubtotal(prod, qty);
       const targetEanSet = row.target_eans?.length ? row.target_eans : ean !== "-" ? [ean] : [];
       const blob = normalizeText(`${prod.name || ""} ${prod.brand || ""}`);
       const matchesPref =
@@ -1923,7 +2154,7 @@ export function printMarkdownComparison(report, stores) {
     for (const [st, prod] of Object.entries(row.stores)) {
       if (!prod || !prod.promos?.length) continue;
       for (const pStr of prod.promos) {
-        const vp = parseVolumePromo(pStr, prod.price);
+        const vp = parseVolumePromo(pStr, computeEffectiveItemPricing(prod, 1).unitPrice);
         if (vp) {
           const dedupeKey = `${req.display_name}|${st}|${vp.label}`;
           if (seenVolumeKeys.has(dedupeKey)) continue;
@@ -1983,15 +2214,16 @@ export function printMarkdownComparison(report, stores) {
   if (unknowns.length > 0) {
     console.log("\n### 🧠 Aprendizaje de Preferencias (Productos Nuevos sin Regla Guardada)\n");
     console.log(
-      "Detecté productos que todavía no tienen tu regla de decisión en `context/catalogo_canonico.json`. Contame qué preferís para recordarlos siempre:"
+      "Detecté productos que todavía no tienen tu regla de decisión (se guardan en `context/catalogo_personal.json`). Contame qué preferís para recordarlos siempre:"
     );
     for (const u of unknowns) {
       const optsStr = (u.sample_options || [])
         .slice(0, 3)
         .map((o) => `\`${o.name}\` ($${fmtMoney(o.price)} en ${o.store})`)
         .join(" / ");
+      const keyHint = u.canonical_key ? ` *(clave: \`${u.canonical_key}\`)*` : "";
       console.log(
-        `- **${u.display_name}**: ¿Sos fiel a una marca específica (\`strict\`), aceptás 2-3 marcas según oferta (\`flexible_brands\`), o preferís el más barato (\`price_first\`)? Opciones vistas hoy: ${optsStr}`
+        `- **${u.display_name}**${keyHint}: ¿Sos fiel a una marca específica (\`strict\`), aceptás 2-3 marcas según oferta (\`flexible_brands\`), o preferís el más barato (\`price_first\`)? Opciones vistas hoy: ${optsStr}`
       );
     }
   }
@@ -1999,39 +2231,236 @@ export function printMarkdownComparison(report, stores) {
 
 function getFlag(args, flagName, defaultVal = null) {
   const idx = args.indexOf(flagName);
-  if (idx !== -1 && idx + 1 < args.length) return args[idx + 1];
-  return defaultVal;
+  if (idx === -1) return defaultVal;
+  const val = args[idx + 1];
+  // Un flag seguido de otro flag (o al final) no tiene valor: no "tragamos" el flag siguiente.
+  if (val === undefined || String(val).startsWith("--")) return defaultVal;
+  return val;
 }
 
 function hasFlag(args, flagName) {
   return args.includes(flagName);
 }
 
+function printOnboardingSection(sec, { withHowTo = true } = {}) {
+  const icon = sec.status === "confirmed" ? "✅" : sec.status === "skipped" ? "⏭️ " : sec.blocking ? "❗" : "▫️ ";
+  const tag = sec.status === "pending" ? (sec.blocking ? " [PENDIENTE · conviene preguntarlo antes de cotizar]" : " [pendiente]") : sec.status === "skipped" ? " [omitida]" : sec.source === "migrated" ? " [detectada]" : "";
+  console.log(`${icon} ${sec.id.padEnd(13)} ${sec.title}${tag}`);
+  const placeholder = /^(sin datos|no configurado)$/.test(sec.current_value);
+  console.log(`   Valor actual: ${sec.current_value}${sec.status === "pending" && !placeholder ? "  ← de ejemplo / sin confirmar" : ""}`);
+  if (withHowTo && sec.status === "pending") {
+    console.log(`   ❓ Preguntá: ${sec.question}`);
+    console.log(`   💾 Guardá:   ${sec.command}`);
+    console.log(`   👍 Si el valor actual ya es correcto: node scripts/super_cli.mjs onboarding confirm ${sec.id}`);
+  }
+}
+
+async function runOnboardingCommand(rest) {
+  const action = rest[0] && !rest[0].startsWith("--") ? rest[0].toLowerCase() : "status";
+  const args = action === "status" ? rest : rest.slice(1);
+
+  // Hook SessionStart: nunca debe fallar ni bloquear el arranque del agente.
+  if (hasFlag(rest, "--hook")) {
+    try {
+      const text = onboarding.onboardingHookText(loadProfileWithOnboarding());
+      if (text) console.log(text);
+    } catch (err) {
+      if (err?.code === "INVALID_PROFILE_JSON") {
+        console.log("⚠️ context/medios_pago.json tiene JSON inválido: corregilo antes de seguir (no se modificó).");
+      }
+    }
+    return;
+  }
+
+  const mp = loadProfileWithOnboarding();
+
+  if (action === "status") {
+    const st = onboarding.onboardingStatus(mp);
+    if (hasFlag(args, "--json")) {
+      console.log(JSON.stringify(st, null, 2));
+      return;
+    }
+    if (hasFlag(args, "--next")) {
+      const n = parseInt(getFlag(args, "--n", "2"), 10) || 2;
+      if (st.complete) {
+        console.log("✅ Perfil completo: no hay preguntas pendientes.");
+        return;
+      }
+      console.log(`=== 🧭 Próximas preguntas del perfil (${st.progress} confirmadas) ===`);
+      console.log("Preguntá de a una o dos por respuesta; si el usuario no quiere contestar, usá 'onboarding skip <seccion>'.\n");
+      for (const sec of st.next.slice(0, n)) printOnboardingSection(sec);
+      return;
+    }
+    console.log(`=== 🧭 Perfil del usuario: ${st.progress} secciones confirmadas ===\n`);
+    for (const sec of st.sections) printOnboardingSection(sec, { withHowTo: false });
+    if (!st.complete) {
+      console.log(`\n➡️  Siguiente: node scripts/super_cli.mjs onboarding --next`);
+    }
+    return;
+  }
+
+  const section = (args[0] || "").toLowerCase();
+  const valid = onboarding.SECTION_IDS;
+  if (["confirm", "skip", "reset", "set"].includes(action) && !valid.includes(section)) {
+    console.error(`Sección inválida '${section}'. Opciones: ${valid.join(", ")}`);
+    process.exit(1);
+  }
+
+  if (action === "confirm" || action === "skip" || action === "reset") {
+    const status = action === "confirm" ? "confirmed" : action === "skip" ? "skipped" : "pending";
+    onboarding.markSection(mp, section, status, { note: getFlag(args, "--nota") || undefined });
+    saveMediosPago(mp);
+    const label = { confirmed: "confirmada", skipped: "omitida (no se vuelve a preguntar)", pending: "vuelta a pendiente" }[status];
+    console.log(`✅ Sección '${section}' ${label}. Valor actual: ${onboarding.summarizeSection(section, mp)}`);
+    return;
+  }
+
+  if (action !== "set") {
+    console.error("Uso: node scripts/super_cli.mjs onboarding [--next|--json] | set <seccion> ... | confirm <seccion> | skip <seccion> | reset <seccion>");
+    process.exit(1);
+  }
+
+  const value = args[1] && !args[1].startsWith("--") ? args[1] : null;
+  const flag = (...names) => {
+    for (const n of names) {
+      const v = getFlag(args, n);
+      if (v !== null) return v;
+    }
+    return null;
+  };
+  // Mismos nombres que usa el panel web (POST /api/onboarding): una sola lógica en applySectionUpdate.
+  const data = {
+    lista: value,
+    ciudad: flag("--ciudad", "--city"),
+    provincia: flag("--provincia", "--province"),
+    cp: flag("--cp", "--postal"),
+    usa: flag("--usa"),
+    presencial: flag("--presencial"),
+    envio: flag("--envio"),
+    sinEnvio: flag("--sin-envio"),
+    mayoristas: flag("--mayoristas"),
+    agregar: flag("--agregar", "--add"),
+    quitar: flag("--quitar", "--remove"),
+    limpiarEjemplos: hasFlag(args, "--limpiar-ejemplos"),
+    personas: flag("--personas"),
+    frecuencia: flag("--frecuencia"),
+    dias: flag("--dias"),
+    marginal: flag("--marginal"),
+    significativo: flag("--significativo"),
+    cuenta: flag("--cuenta"),
+  };
+  const res = onboarding.applySectionUpdate(mp, section, data);
+  if (!res.ok) {
+    console.error(res.usage ? `Uso: ${CLI_CMD} ${res.usage}` : res.error);
+    process.exit(1);
+  }
+  saveMediosPago(mp);
+  if (res.status === "pending") {
+    console.log(`📝 ${section}: guardado parcial (sigue pendiente, falta un dato): ${onboarding.summarizeSection(section, mp)}`);
+    for (const q of res.missing) console.log(`   ❓ ${q.question} → ${q.command}`);
+  } else {
+    console.log(`✅ ${section}: ${onboarding.summarizeSection(section, mp)}`);
+  }
+  for (const w of res.warnings) console.log(`   ⚠️ ${w}`);
+  const st = onboarding.onboardingStatus(mp);
+  console.log(st.complete ? "🎉 Perfil completo." : `🧭 Perfil ${st.progress}. Próxima pendiente: ${st.next[0].id} → node scripts/super_cli.mjs onboarding --next`);
+}
+
+const CLI_CMD = "node scripts/super_cli.mjs";
+export const USAGE = [
+  "Uso: node scripts/super_cli.mjs <comando> [opciones]",
+  "",
+  "Primeros pasos:",
+  `  ${CLI_CMD} setup                                  Inicializa context/ y logs/ desde las plantillas .example`,
+  `  ${CLI_CMD} onboarding [--next|--json]             Estado del perfil y próximas preguntas (set|confirm|skip|reset <seccion>)`,
+  "",
+  "Comandos:",
+  `  ${CLI_CMD} compare [--file <lista.md>|--items "<a; b>"] [--stores coto,dia] [--vital] [--json] [--web]`,
+  `  ${CLI_CMD} search "<texto>" [--stores coto,dia] [--vital] [--limit 6] [--json]`,
+  `  ${CLI_CMD} ean <codigo> [--stores coto,dia] [--json]`,
+  `  ${CLI_CMD} list [--set "2x leche; 1x pan"]                Ver o reemplazar la lista activa`,
+  `  ${CLI_CMD} web [--port 3456]                          Panel web interactivo y carrito 1-clic`,
+  `  ${CLI_CMD} coto <status|cart|slots|pickup|set-pickup|validate|clear> [--json]`,
+  `  ${CLI_CMD} dias                                       Calendario semanal de promos`,
+  `  ${CLI_CMD} promos                                     Promos bancarias en vivo + folletos mayoristas`,
+  `  ${CLI_CMD} promo-card <super> [--pct 0.20] [--cap 8000] [--min 30000] [--label "<texto>"] [--condition "<texto>"]`,
+  `  ${CLI_CMD} promo-day <dia> --store <super> --title "<t>" --discount "<d>" --payment "<medio>" [--golden]`,
+  `  ${CLI_CMD} purchase --store <super> --items "2x leche @ 2.100 (sachet)" --total <gondola> --paid <neto> --payment "<medio>" --motive <reposicion|stockeo|mixto> --notes "<notas>"`,
+  `  ${CLI_CMD} consumption                                Perfil de consumo y alertas de reposición`,
+  `  ${CLI_CMD} drift                                      Variaciones lista cotizada vs compra real`,
+  `  ${CLI_CMD} history <ean|producto>                     Evolución histórica de precios`,
+  `  ${CLI_CMD} prefer <key> --policy <strict|flexible_brands|price_first> [--preferred "<marcas>"] [--exclude "<terminos>"]`,
+  `  ${CLI_CMD} learn <key> <ean> [--name "<nombre>"] [--aliases "<alias1,alias2>"] [--shared]   (--shared: aporta al catálogo versionado)`,
+  `  ${CLI_CMD} migrate-catalog [--strip-shared]          Pasa tus marcas/políticas a context/catalogo_personal.json`,
+  `  ${CLI_CMD} remember "<leccion>" [--store <super>] [--category <cat>] [--tags a,b] | --list | --prune <id>`,
+  `  ${CLI_CMD} prime [--budget 8000]                      Empaqueta contexto + lecciones`,
+  `  ${CLI_CMD} help                                       Muestra esta ayuda`,
+].join("\n");
+
+const KNOWN_SUBCOMMANDS = new Set([
+  "setup", "init", "onboarding", "perfil", "schedule", "dias", "semana", "calendario", "promo-card", "promo-day",
+  "search", "ean", "compare", "learn", "migrate-catalog", "prefer", "remember", "prime", "purchase", "consumption", "history",
+  "promos", "drift", "list", "lista", "coto", "web", "ui", "help",
+]);
+
 async function main() {
-  ensureBootstrapContext();
+  const nodeMajor = parseInt(String(process.versions.node).split(".")[0], 10);
+  if (nodeMajor < 20) {
+    console.error(`❌ Changuito AI requiere Node.js >= 20 (tenés v${process.versions.node}). Instalá la LTS desde https://nodejs.org`);
+    process.exit(1);
+  }
   const argv = process.argv.slice(2);
   const sub = argv[0];
   const rest = argv.slice(1);
 
+  if (sub === undefined || sub === "help" || sub === "--help" || sub === "-h") {
+    console.log(USAGE);
+    return;
+  }
+  if (!KNOWN_SUBCOMMANDS.has(sub)) {
+    console.error(`❌ Comando desconocido: ${sub}\n`);
+    console.error(USAGE);
+    process.exit(2);
+  }
+
+  const createdAtBoot = ensureBootstrapContext();
+
   if (sub === "setup" || sub === "init") {
-    const created = ensureBootstrapContext();
+    const created = [...createdAtBoot, ...ensureBootstrapContext()];
     if (created.length > 0) {
       console.log(`✅ Perfil local inicializado: ${created.join(", ")}`);
     } else {
       console.log("✅ Tus archivos locales en context/ y logs/ ya existen (no se sobrescribió nada).");
     }
-    console.log("💡 Editá context/medios_pago.json y context/preferencias.md para configurar tu ciudad, CP y tarjetas.");
+    const st = onboarding.onboardingStatus(loadProfileWithOnboarding());
+    if (st.complete) {
+      console.log("✅ Perfil completo. Revisalo cuando quieras con: node scripts/super_cli.mjs onboarding");
+    } else {
+      console.log(`🧭 Perfil ${st.progress}: los valores de ${st.pending.join(", ")} son DE EJEMPLO.`);
+      console.log("   Pedile a tu agente \"configurá mi perfil de compras\" o corré: node scripts/super_cli.mjs onboarding --next");
+    }
+    return;
+  }
+
+  if (sub === "onboarding" || sub === "perfil") {
+    await runOnboardingCommand(rest);
     return;
   }
 
   if (sub === "schedule" || sub === "dias" || sub === "semana" || sub === "calendario") {
-    const mp = loadMediosPago();
+    printOnboardingNotice({ stdout: true });
+    const mp = loadProfileWithOnboarding();
+    const isExample = isSectionPending(mp, "ubicacion") || isSectionPending(mp, "promos");
     const cal = mp.weekly_calendar || {};
     const cityLabel = mp?.location?.city || "Argentina";
-    console.log(`\n=== 🗓️ Calendario Semanal de Promociones y Estrategia Multi-Día (${cityLabel}) ===\n`);
-    console.log("Organizado por día para planificar compras online y presenciales con tus medios de pago:\n");
+    console.log(`\n=== 🗓️ Calendario Semanal de Promociones y Estrategia Multi-Día (${cityLabel})${isExample ? " — EJEMPLO, sin confirmar" : ""} ===\n`);
+    console.log(
+      isExample
+        ? "Promos DE EJEMPLO de la plantilla (no son del usuario):\n"
+        : "Organizado por día para planificar compras online y presenciales con tus medios de pago:\n"
+    );
     for (const [dayKey, dayData] of Object.entries(cal)) {
-      const star = dayData.is_golden_day ? " 🌟 (DÍA ESTRELLA RECOMENDADO)" : "";
+      const star = dayData.is_golden_day && !isExample ? " 🌟 (DÍA ESTRELLA RECOMENDADO)" : "";
       console.log(`### 📅 ${dayData.day_name}${star}\n`);
       for (const h of dayData.highlights || []) {
         const chBadge = h.channel.includes("presencial") ? (h.channel.includes("online") ? "🌐 Online + 🏪 Presencial" : "🏪 Solo Presencial") : "🌐 Solo Online / App";
@@ -2047,25 +2476,44 @@ async function main() {
   if (sub === "promo-card") {
     const store = rest[0]?.toLowerCase();
     if (!store) {
-      console.error("Uso: node scripts/super_cli.mjs promo-card <coto|carrefour|dia|masonline|disco> --pct <0.20> --cap <8000> --label '<texto>' [--condition '<texto>']");
+      console.error("Uso: node scripts/super_cli.mjs promo-card <coto|carrefour|dia|masonline|disco|vital> [--pct <0.20|20>] [--cap <8000>] [--min <30000>] [--label '<texto>'] [--condition '<texto>']");
       process.exit(1);
     }
-    const mp = loadMediosPago();
+    const mp = loadProfileWithOnboarding();
     mp.theoretical_card_promos = mp.theoretical_card_promos || {};
-    const pctRaw = parseFloat(getFlag(rest, "--pct", "0"));
-    const cap = parseFloat(getFlag(rest, "--cap", "0"));
-    const label = getFlag(rest, "--label", "");
-    const cond = getFlag(rest, "--condition", "");
-    const pct = pctRaw > 1 ? pctRaw / 100 : pctRaw;
-    mp.theoretical_card_promos[store] = {
-      label: label || mp.theoretical_card_promos[store]?.label || `Promo ${Math.round(pct * 100)}%`,
-      best_pct: pct,
-      cap_ars: cap,
-      condition: cond || mp.theoretical_card_promos[store]?.condition || "",
-      last_updated_utc: new Date().toISOString(),
-    };
+    const allowedStores = new Set([...SEARCHABLE_STORES, ...Object.keys(STORE_NAMES), ...Object.keys(mp.theoretical_card_promos)]);
+    if (!allowedStores.has(store)) {
+      console.error(`❌ Supermercado desconocido '${store}'. Opciones: ${[...allowedStores].join(", ")}`);
+      process.exit(1);
+    }
+    const prev = mp.theoretical_card_promos[store] || {};
+    const next = { ...prev, last_updated_utc: new Date().toISOString() };
+    const pctStr = getFlag(rest, "--pct");
+    if (pctStr !== null) {
+      const v = parseFloat(String(pctStr).replace(",", ".").replace("%", ""));
+      const pct = v >= 1 ? v / 100 : v;
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 1) {
+        console.error(`❌ --pct inválido '${pctStr}': usá una fracción (0.20) o un porcentaje (20), mayor a 0 y hasta 100.`);
+        process.exit(1);
+      }
+      next.best_pct = pct;
+    }
+    const capVal = parseArsAmount(getFlag(rest, "--cap"));
+    if (Number.isFinite(capVal)) next.cap_ars = capVal;
+    const minVal = parseArsAmount(getFlag(rest, "--min"));
+    if (Number.isFinite(minVal)) next.min_purchase_ars = minVal;
+    const label = getFlag(rest, "--label");
+    const cond = getFlag(rest, "--condition");
+    if (label) next.label = label;
+    else if (!next.label && Number.isFinite(next.best_pct)) next.label = `Promo ${Math.round(next.best_pct * 100)}%`;
+    if (cond) next.condition = cond;
+    mp.theoretical_card_promos[store] = next;
     saveMediosPago(mp);
-    console.log(`✅ Promoción teórica de tarjeta actualizada para '${store}': ${Math.round(pct * 100)}% (Tope: $${cap}). Label: "${mp.theoretical_card_promos[store].label}"`);
+    const pctTxt = Number.isFinite(next.best_pct) ? `${Math.round(next.best_pct * 100)}%` : "sin %";
+    const capTxt = next.cap_ars ? `$${fmtMoney(next.cap_ars)}` : "sin tope";
+    const minTxt = next.min_purchase_ars ? ` | Compra mín.: $${fmtMoney(next.min_purchase_ars)}` : "";
+    console.log(`✅ Promoción teórica de tarjeta actualizada para '${store}': ${pctTxt} (Tope: ${capTxt})${minTxt}. Label: "${next.label || ""}"`);
+    if (isSectionPending(mp, "promos")) console.log(PROMOS_PENDING_HINT);
     return;
   }
 
@@ -2075,7 +2523,7 @@ async function main() {
       console.error("Uso: node scripts/super_cli.mjs promo-day <lunes|martes|miercoles|jueves|viernes|sabado_domingo> --store <store> --title '<titulo>' --discount '<descuento>' --payment '<medio>' [--channel '<online_y_presencial|presencial|online>'] [--notes '<notas>'] [--golden]");
       process.exit(1);
     }
-    const mp = loadMediosPago();
+    const mp = loadProfileWithOnboarding();
     mp.weekly_calendar = mp.weekly_calendar || {};
     if (!mp.weekly_calendar[dayKey]) {
       mp.weekly_calendar[dayKey] = {
@@ -2111,6 +2559,7 @@ async function main() {
     mp.weekly_calendar[dayKey].highlights = hl;
     saveMediosPago(mp);
     console.log(`✅ Calendario semanal actualizado para '${dayKey}' (${store}): ${discount} (${payment}).`);
+    if (isSectionPending(mp, "promos")) console.log(PROMOS_PENDING_HINT);
     return;
   }
 
@@ -2118,7 +2567,7 @@ async function main() {
     const query = rest[0] || "";
     const storesStr = getFlag(rest, "--stores");
     const includeVital = hasFlag(rest, "--vital") || hasFlag(rest, "--mayorista") || hasFlag(rest, "--all");
-    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : hasFlag(rest, "--all") ? ALL_STORES : getActiveStores();
     const stores = includeVital && !baseStores.includes("vital") ? [...baseStores, "vital"] : baseStores;
     const limit = parseInt(getFlag(rest, "--limit", "6"), 10);
     const res = await searchAllStores({ query, stores, limit });
@@ -2170,7 +2619,7 @@ async function main() {
   if (sub === "compare") {
     const storesStr = getFlag(rest, "--stores");
     const includeVital = hasFlag(rest, "--vital") || hasFlag(rest, "--mayorista");
-    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : hasFlag(rest, "--all") ? ALL_STORES : getActiveStores();
     const stores = includeVital && !baseStores.includes("vital") ? [...baseStores, "vital"] : baseStores;
     const itemsStr = getFlag(rest, "--items");
     const fileStr = getFlag(rest, "--file", path.join(CONTEXT_DIR, "lista_actual.md"));
@@ -2192,6 +2641,7 @@ async function main() {
       process.exit(1);
     }
 
+    printOnboardingNotice({ stdout: !hasFlag(rest, "--json") });
     const report = await compareShoppingList(rawItems, stores, true);
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(report, null, 2));
@@ -2210,20 +2660,24 @@ async function main() {
   if (sub === "learn") {
     const key = rest[0];
     const ean = rest[1];
+    if (!key || key.startsWith("--") || !ean || !/^\d{8,14}(,\d{8,14})*$/.test(ean)) {
+      console.error('Uso: node scripts/super_cli.mjs learn <key> <ean>[,<ean2>] [--name "<nombre>"] [--query "<búsqueda>"] [--brands "<marcas>"] [--aliases "<alias1,alias2>"]');
+      console.error("   El EAN tiene que ser numérico de 8 a 14 dígitos (varios separados por coma, sin espacios).");
+      process.exit(1);
+    }
     const name = getFlag(rest, "--name", key);
     const query = getFlag(rest, "--query", name);
     const brandsStr = getFlag(rest, "--brands", "");
     const aliasesStr = getFlag(rest, "--aliases", "");
 
-    const catalog = loadCatalog();
+    // --shared: aporta el producto al catálogo compartido (versionado) sin datos personales.
+    const sharedMode = hasFlag(rest, "--shared");
+    const catalog = sharedMode ? loadSharedCatalog() : loadCatalog();
     catalog.items = catalog.items || {};
     const entry = catalog.items[key] || {
       canonical_name: name,
       ean,
       search_query: query,
-      tier_policy: "flexible_brands",
-      preferred_brands: [],
-      acceptable_brands: [],
       must_contain: [],
       exclude_terms: [],
       aliases: [],
@@ -2231,19 +2685,50 @@ async function main() {
     entry.ean = ean;
     if (name) entry.canonical_name = name;
     if (query) entry.search_query = query;
-    if (brandsStr) entry.preferred_brands = brandsStr.split(",").map((b) => b.trim()).filter(Boolean);
+    if (brandsStr && sharedMode) {
+      console.error("⚠️ --brands es una preferencia personal: no se guarda en el catálogo compartido (usá 'prefer').");
+    } else if (brandsStr) {
+      entry.preferred_brands = brandsStr.split(",").map((b) => b.trim()).filter(Boolean);
+      entry.tier_policy = entry.tier_policy || "flexible_brands";
+    }
     if (aliasesStr) {
       const newAliases = aliasesStr.split(",").map((a) => a.trim()).filter(Boolean);
       entry.aliases = [...new Set([...(entry.aliases || []), ...newAliases])];
     }
     catalog.items[key] = entry;
-    saveCatalog(catalog);
-    console.log(`Catálogo actualizado: [${key}] -> EAN ${ean} (${entry.canonical_name})`);
+    if (sharedMode) {
+      for (const f of PERSONAL_CATALOG_FIELDS) delete entry[f];
+      atomicWriteJson(CATALOG_PATH, catalog);
+      console.log(`Catálogo COMPARTIDO actualizado: [${key}] -> EAN ${ean} (${entry.canonical_name}). Revisá el diff antes de commitear.`);
+    } else {
+      saveCatalog(catalog);
+      console.log(`Catálogo personal actualizado: [${key}] -> EAN ${ean} (${entry.canonical_name})`);
+    }
+    return;
+  }
+
+  if (sub === "migrate-catalog") {
+    const strip = hasFlag(rest, "--strip-shared");
+    const r = migratePersonalCatalogFields({ stripShared: strip });
+    console.log(`✅ ${r.moved} campos personales de ${r.items} productos copiados a context/catalogo_personal.json.`);
+    if (strip) {
+      console.log("   Se quitaron del catálogo compartido (context/catalogo_canonico.json): revisá el diff antes de commitear.");
+    } else {
+      console.log("   Tus preferencias ya están a salvo. Si tenías cambios locales en context/catalogo_canonico.json, ahora podés");
+      console.log("   descartarlos ('git checkout context/catalogo_canonico.json') y hacer 'git pull' sin perder nada.");
+    }
     return;
   }
 
   if (sub === "prefer") {
     const key = rest[0];
+    const POLICIES = ["strict", "flexible_brands", "price_first"];
+    const policyArg = getFlag(rest, "--policy");
+    if (!key || key.startsWith("--") || (hasFlag(rest, "--policy") && !POLICIES.includes(policyArg))) {
+      console.error(`Uso: node scripts/super_cli.mjs prefer <key> --policy <${POLICIES.join("|")}> [--preferred "<marcas>"] [--acceptable "<marcas>"] [--exclude "<terminos>"] [--must-contain "<terminos>"] [--aliases "<aliases>"] [--notes "<nota>"]`);
+      if (hasFlag(rest, "--policy") && !POLICIES.includes(policyArg)) console.error(`   Política inválida: '${policyArg ?? ""}'.`);
+      process.exit(1);
+    }
     const catalog = loadCatalog();
     catalog.items = catalog.items || {};
     const entry = catalog.items[key] || {
@@ -2296,7 +2781,7 @@ async function main() {
     catalog.items[key] = entry;
     saveCatalog(catalog);
     console.log(
-      `✅ Preferencia guardada en context/catalogo_canonico.json: [${key}] (${entry.canonical_name}) | Política: ${entry.tier_policy} | Marcas pref: ${JSON.stringify(entry.preferred_brands)} | Excluir: ${JSON.stringify(entry.exclude_terms)}`
+      `✅ Preferencia guardada en context/catalogo_personal.json: [${key}] (${entry.canonical_name}) | Política: ${entry.tier_policy} | Marcas pref: ${JSON.stringify(entry.preferred_brands)} | Excluir: ${JSON.stringify(entry.exclude_terms)}`
     );
     return;
   }
@@ -2335,7 +2820,7 @@ async function main() {
     const listFile = getFlag(rest, "--file", path.join(CONTEXT_DIR, "lista_actual.md"));
     const budget = parseInt(getFlag(rest, "--budget", "8000"), 10);
     const catalog = loadCatalog();
-    const mp = loadMediosPago();
+    const mp = loadProfileWithOnboarding();
     const rawItems = [];
 
     if (fs.existsSync(listFile)) {
@@ -2354,7 +2839,7 @@ async function main() {
     }
 
     const lessonsPack = selectLessonsForBrief({
-      stores: ALL_STORES,
+      stores: getActiveStores(mp),
       queryTerms,
       maxLessons: 15,
       maxBytes: Math.floor(budget / 2),
@@ -2379,11 +2864,26 @@ async function main() {
       user_preferences_md: prefsSummary,
       owned_payment_methods: mp.owned_payment_methods || [],
       owned_memberships: mp.owned_memberships || [],
+      location: mp.location || {},
+      active_stores: getActiveStores(mp),
+      user_profile: mp.user_profile || {},
+      onboarding: (() => {
+        const st = onboarding.onboardingStatus(mp);
+        return {
+          complete: st.complete,
+          progress: st.progress,
+          blocking_pending: st.blocking_pending,
+          pending: st.pending,
+          next_questions: st.next.slice(0, 2).map((x) => ({ section: x.id, question: x.question, command: x.command })),
+          note: st.complete ? "" : "Las secciones pendientes contienen valores DE EJEMPLO de la plantilla, no del usuario.",
+        };
+      })(),
       consumption_profiles: consumptionProfiles,
       operational_lessons: lessonsPack,
     };
 
     atomicWriteJson(PRIMED_BRIEF_PATH, brief);
+    printOnboardingNotice();
     console.log(`✅ Context Pack generado en ${PRIMED_BRIEF_PATH}`);
     console.log(`   - Ítems en lista activa: ${resolved.length}`);
     console.log(`   - Perfiles de consumo habituales: ${Object.keys(consumptionProfiles).length}`);
@@ -2446,22 +2946,34 @@ async function main() {
     }
 
     const store = (getFlag(rest, "--store", "coto") || "coto").toLowerCase();
-    const mode = getFlag(rest, "--mode", null); // "reposicion" | "stockeo" | null
-    const reason = getFlag(rest, "--reason", "");
+    const userDate = getFlag(rest, "--date");
+    if (userDate && Number.isNaN(Date.parse(userDate))) {
+      console.error(`❌ Fecha inválida: ${userDate} (usá YYYY-MM-DD)`);
+      process.exit(1);
+    }
+    const VALID_MODES = ["reposicion", "stockeo", "mixto"];
+    const rawMode = getFlag(rest, "--motive") ?? getFlag(rest, "--motivo") ?? getFlag(rest, "--mode");
+    let mode = null; // "reposicion" | "stockeo" | "mixto" | null
+    if (rawMode) {
+      const m = String(rawMode).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+      if (VALID_MODES.includes(m)) mode = m;
+      else console.error(`⚠️ Motivo inválido '${rawMode}' (usá ${VALID_MODES.join("|")}); lo dejo sin motivo.`);
+    }
+    const reason = getFlag(rest, "--notes") ?? getFlag(rest, "--notas") ?? getFlag(rest, "--reason") ?? "";
     const payment = getFlag(rest, "--payment", "");
-    const totalTicket = getFlag(rest, "--total", null);
-    const netTicket = getFlag(rest, "--net", null);
+    const finiteOrNull = (v) => (Number.isFinite(v) ? v : null);
+    const totalTicket = finiteOrNull(parseArsAmount(getFlag(rest, "--total")));
+    const netTicket = finiteOrNull(parseArsAmount(getFlag(rest, "--paid") ?? getFlag(rest, "--net")));
     const singleItem = getFlag(rest, "--item");
     const multiItems = getFlag(rest, "--items");
-    const userDate = getFlag(rest, "--date");
     const nowIso = userDate ? new Date(userDate).toISOString() : new Date().toISOString();
     const nowUtc = nowIso.replace(/\.\d{3}Z$/, " UTC").replace("T", " ");
 
     const rawPurchaseEntries = [];
     if (singleItem) {
       const q = parseInt(getFlag(rest, "--qty", "1"), 10) || 1;
-      const p = parseFloat(String(getFlag(rest, "--price", "0")).replace(",", ".")) || 0;
-      rawPurchaseEntries.push({ rawName: singleItem, qty: q, unitPrice: p, itemMode: mode, itemReason: reason });
+      const p = parseArsAmount(getFlag(rest, "--price"));
+      rawPurchaseEntries.push({ rawName: singleItem, qty: q, unitPrice: p, itemMode: mode, itemReason: reason, presentation: null, rawText: singleItem });
     }
     if (multiItems) {
       const parts = multiItems.split(/;|\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -2484,14 +2996,29 @@ async function main() {
           }
           text = text.replace(noteMatch[0], "").trim();
         }
-        let unitPrice = 0;
-        const priceMatch = text.match(/(?:@|\$)\s*(\d+(?:[.,]\d+)?)\s*$/);
+        // Presentación al final: "2x leche @ 2100 (sachet)" -> presentation = "sachet"
+        let presentation = null;
+        const presMatch = text.match(/\(([^)]*)\)\s*$/);
+        if (presMatch) {
+          presentation = presMatch[1].trim() || null;
+          text = text.slice(0, presMatch.index).trim();
+          if (presentation && !itemReason) itemReason = `Presentación: ${presentation}`;
+        }
+        let unitPrice = NaN;
+        const priceMatch = text.match(/(?:@\s*\$?|\$)\s*([\d.,]+)\s*$/);
         if (priceMatch) {
-          unitPrice = parseFloat(priceMatch[1].replace(",", "."));
+          unitPrice = parseArsAmount(priceMatch[1]);
           text = text.slice(0, priceMatch.index).trim();
         }
         const [qty, cleanName] = parseLineQty(text);
-        rawPurchaseEntries.push({ rawName: cleanName, qty, unitPrice, itemMode, itemReason });
+        rawPurchaseEntries.push({ rawName: cleanName, qty, unitPrice, itemMode, itemReason, presentation, rawText: part });
+      }
+    }
+
+    for (const it of rawPurchaseEntries) {
+      if (!Number.isFinite(it.unitPrice) || it.unitPrice <= 0) {
+        console.error(`⚠️ No pude leer el precio de '${it.rawText}'`);
+        it.unitPrice = 0;
       }
     }
 
@@ -2589,9 +3116,10 @@ async function main() {
         subtotal,
         mode: itemObj.itemMode || null,
         reason: itemObj.itemReason || "",
+        presentation: itemObj.presentation || null,
         payment: payment || "",
-        total_ticket_ars: totalTicket ? parseFloat(totalTicket) : null,
-        net_ticket_ars: netTicket ? parseFloat(netTicket) : null,
+        total_ticket_ars: totalTicket,
+        net_ticket_ars: netTicket,
         quoted_unit_price: quotedProd ? quotedProd.price : null,
         quoted_at_utc: quotedProd ? quotedAtUtc : null,
         drift_delta_ars: driftDiff,
@@ -2637,7 +3165,8 @@ async function main() {
           last_purchased_utc: nowUtc,
           last_store: store,
           last_qty: itemObj.qty,
-          last_unit_price: itemObj.unitPrice,
+          // Un precio ilegible (0) no pisa el último precio real conocido.
+          last_unit_price: itemObj.unitPrice > 0 ? itemObj.unitPrice : prevProfile.last_unit_price ?? null,
           last_price_delta_pct: deltaPct,
           last_mode: itemObj.itemMode || prevProfile.last_mode || null,
           last_reason: itemObj.itemReason || prevProfile.last_reason || "",
@@ -2670,7 +3199,7 @@ async function main() {
     }
 
     saveCatalog(catalog);
-    console.log(`\n💰 **Subtotal ítems registrados:** $${fmtMoney(sumSubtotal, 2)}` + (totalTicket ? ` | **Total Ticket:** $${fmtMoney(parseFloat(totalTicket), 2)}` : "") + (netTicket ? ` | **Neto Final c/Reintegro:** $${fmtMoney(parseFloat(netTicket), 2)}` : ""));
+    console.log(`\n💰 **Subtotal ítems registrados:** $${fmtMoney(sumSubtotal, 2)}` + (totalTicket !== null ? ` | **Total Ticket:** $${fmtMoney(totalTicket, 2)}` : "") + (netTicket !== null ? ` | **Neto Final c/Reintegro:** $${fmtMoney(netTicket, 2)}` : ""));
 
     if (driftPatternsDetected.length > 0) {
       console.log("\n### 🔍 Detección de Patrones de Precios (Lista Cotizada vs. Compra Real)\n");
@@ -2750,7 +3279,7 @@ async function main() {
             .join(" — ");
           const hLower = cleanHeader.toLowerCase();
           const isAllMethods = hLower.includes("todos los medios de pago");
-          if ((myKeywords.some((k) => hLower.includes(k)) || isAllMethods) && isPromoAllowed(cleanHeader)) {
+          if ((myKeywords.some((k) => hLower.includes(k)) || isAllMethods) && isPromoAllowed(cleanHeader, mp)) {
             const legalFirstLine = legalPart
               .trim()
               .split(/\r?\n/)
@@ -3041,14 +3570,21 @@ async function main() {
     return;
   }
 
-  console.log(
-    "Uso: node scripts/super_cli.mjs <search|ean|compare|coto|web|dias|promo-card|promo-day|prefer|learn|remember|prime|history|promos|purchase|consumption|drift|list> [opciones]"
-  );
+  console.log(USAGE);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isEntryPoint = (() => {
+  try {
+    return !!process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(path.resolve(process.argv[1]))).href;
+  } catch {
+    return false;
+  }
+})();
+
+if (isEntryPoint) {
   main().catch((err) => {
-    console.error(err);
+    console.error(`❌ ${err?.message || err}`);
+    if (process.env.DEBUG && err?.stack) console.error(err.stack);
     process.exit(1);
   });
 }

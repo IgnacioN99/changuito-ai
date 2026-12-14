@@ -1,3 +1,4 @@
+import { computeEffectiveItemPricing, parseVolumePromo } from "./pricing.js";
 const DEFAULT_STORES = ["coto", "carrefour", "dia", "masonline", "disco"];
 
 function getActiveStores() {
@@ -57,7 +58,7 @@ const state = {
   diaStockLoading: false,
   showAllPromoStores: false,
   promosExpanded: false,
-  bestDaysTab: null, // null | "days" | "payment" | "scenarios" | "promos"
+  bestDaysTab: "days", // "days" | "shipping" | "payment" | "scenarios" | "promos"
   productSearch: "",
   productFilter: "all", // "all" | "promo" | "alt"
   showChipDetails: false,
@@ -92,6 +93,26 @@ function stripCitySuffix(branchName) {
     out = out.replace(new RegExp(`,\\s*${escapedCity}$`, "i"), "");
   }
   return out;
+}
+
+// Sucursal de Día configurada por el usuario (sin hardcodear direcciones personales).
+function diaBranch() {
+  const raw =
+    state.diaStockCheck?.branch_name ||
+    state.raw?.medios_pago?.store_channel_preferences?.dia?.branch_name ||
+    "";
+  const s = stripCitySuffix(raw);
+  return s || "tu sucursal Día";
+}
+
+// Solo permite links http(s) provenientes de datos de tiendas/API (bloquea javascript:, data:, etc.).
+function safeUrl(u) {
+  try {
+    const x = new URL(String(u || ""), location.origin);
+    return x.protocol === "https:" || x.protocol === "http:" ? x.href : "#";
+  } catch {
+    return "#";
+  }
 }
 
 function showToast(msg) {
@@ -136,111 +157,8 @@ function cleanPromoTag(rawStr) {
   return s.length > 24 ? `${s.slice(0, 22)}…` : s;
 }
 
-function parseVolumePromo(promoStr, basePrice = 0) {
-  if (!promoStr || typeof promoStr !== "string" || basePrice <= 0) return null;
-  const s = promoStr.toLowerCase();
 
-  const nxmMatch = s.match(/\b(\d+)\s*[xX]\s*(\d+)\b/);
-  if (nxmMatch) {
-    const buyQty = parseInt(nxmMatch[1], 10);
-    const payQty = parseInt(nxmMatch[2], 10);
-    if (buyQty > payQty && buyQty <= 12) {
-      const discountPct = Number((((buyQty - payQty) / buyQty) * 100).toFixed(1));
-      const totalCost = Number((payQty * basePrice).toFixed(2));
-      return {
-        type: "nxm",
-        label: `${buyQty}x${payQty}`,
-        buy_qty: buyQty,
-        pay_qty: payQty,
-        discount_pct: discountPct,
-        unit_avg_price: Number((totalCost / buyQty).toFixed(2)),
-      };
-    }
-  }
 
-  const sndMatch = s.match(/(?:2d[ao]|segund[ao]|segunda unidad)\s*(?:al|con)?\s*(\d+)%/i) || s.match(/(\d+)%\s*(?:en la\s*)?2d[ao]/i);
-  if (sndMatch) {
-    const pctOff = parseInt(sndMatch[1], 10);
-    if (pctOff > 0 && pctOff <= 100) {
-      const totalCost = Number(((1 + (1 - pctOff / 100)) * basePrice).toFixed(2));
-      return {
-        type: "second_unit",
-        label: `2da al ${pctOff}%`,
-        buy_qty: 2,
-        pct_off: pctOff,
-        discount_pct: Number((pctOff / 2).toFixed(1)),
-        unit_avg_price: Number((totalCost / 2).toFixed(2)),
-      };
-    }
-  }
-
-  const trdMatch = s.match(/(?:3r[ao]|tercer[ao]|tercera unidad)\s*(?:al|con)?\s*(\d+)%/i);
-  if (trdMatch) {
-    const pctOff = parseInt(trdMatch[1], 10);
-    if (pctOff > 0 && pctOff <= 100) {
-      const totalCost = Number(((2 + (1 - pctOff / 100)) * basePrice).toFixed(2));
-      return {
-        type: "third_unit",
-        label: `3ra al ${pctOff}%`,
-        buy_qty: 3,
-        pct_off: pctOff,
-        discount_pct: Number((pctOff / 3).toFixed(1)),
-        unit_avg_price: Number((totalCost / 3).toFixed(2)),
-      };
-    }
-  }
-  return null;
-}
-
-function computeEffectiveItemPricing(cand, qty) {
-  const unitPrice = Number(cand.price || 0);
-  const rawList = Number(cand.list_price || unitPrice);
-  const listUnit = rawList > unitPrice ? rawList : unitPrice;
-  const listSubtotal = Number((listUnit * qty).toFixed(2));
-  const regularSubtotal = Number((unitPrice * qty).toFixed(2));
-
-  let bestSub = regularSubtotal;
-  let appliedVolLabel = "";
-  let bestUpgradePromo = null;
-
-  for (const pStr of cand.promos || []) {
-    const vp = parseVolumePromo(pStr, unitPrice);
-    if (!vp) continue;
-
-    if (qty >= vp.buy_qty) {
-      let promoSub = regularSubtotal;
-      if (vp.type === "nxm") {
-        const sets = Math.floor(qty / vp.buy_qty);
-        const rem = qty % vp.buy_qty;
-        promoSub = Number(((sets * vp.pay_qty + rem) * unitPrice).toFixed(2));
-      } else if (vp.type === "second_unit") {
-        const pairs = Math.floor(qty / 2);
-        const rem = qty % 2;
-        promoSub = Number(((pairs * (1 + (1 - vp.pct_off / 100)) + rem) * unitPrice).toFixed(2));
-      } else if (vp.type === "third_unit") {
-        const trios = Math.floor(qty / 3);
-        const rem = qty % 3;
-        promoSub = Number(((trios * (2 + (1 - vp.pct_off / 100)) + rem) * unitPrice).toFixed(2));
-      }
-      if (promoSub < bestSub) {
-        bestSub = promoSub;
-        appliedVolLabel = vp.label;
-      }
-    } else if (!bestUpgradePromo || vp.discount_pct > bestUpgradePromo.discount_pct) {
-      bestUpgradePromo = vp;
-    }
-  }
-
-  return {
-    unitPrice,
-    listUnit,
-    listSubtotal,
-    subtotal: bestSub,
-    productDiscount: Number((listSubtotal - bestSub).toFixed(2)),
-    appliedVolLabel,
-    upgradePromo: bestUpgradePromo,
-  };
-}
 
 function extractPctFromText(text) {
   const cleaned = String(text || "")
@@ -480,6 +398,8 @@ function getPromoOptionsForStore(storeKey, dayKeyOverride = state.dayKey) {
           day_key: dKey,
           day_name: dObj.day_name,
           label: `${dObj.day_name}: ${hl.discount} (${hl.payment})`,
+          payment: hl.payment || "",
+          discount: hl.discount || "",
           pct,
           cap_ars: cap,
           min_purchase_ars: minPurchase,
@@ -814,7 +734,9 @@ function evaluateSelections(selections, label, dayKeyOverride = state.dayKey, us
   const comp = state.raw?.comparison;
   const mp = state.raw?.medios_pago || {};
   const rows = comp?.rows || [];
-  const deliveryFeeUnit = Number(mp?.shipping_defaults?.standard_delivery_fee_ars || 3500);
+  const feeSetting = mp?.shipping_defaults?.standard_delivery_fee_ars;
+  const feeRaw = feeSetting === null || feeSetting === undefined || feeSetting === "" ? NaN : Number(feeSetting);
+  const deliveryFeeUnit = Number.isFinite(feeRaw) && feeRaw >= 0 ? feeRaw : 3500;
 
   const byStore = {};
   let foundCount = 0;
@@ -1269,7 +1191,7 @@ function classifyDiff(diffArs, refLabel = "la más barata") {
   return {
     tier: "low",
     badge: `🤏 +$${fmtMoney(abs)} vs ${refLabel} (no cambia la aguja)`,
-    shortBadge: `+$${fmtMoney(abs)} · <$${Math.round(marginalMax / 1000)}k`,
+    shortBadge: `+$${fmtMoney(abs)} · casi igual`,
   };
 }
 
@@ -1471,9 +1393,9 @@ function computeShippingComparison() {
   const prevPromoOverrides = state.promoOverrides;
 
   const modes = [
-    { mode: "hybrid", icon: "🔀", label: "Mixto", subLabel: "Envío (lejanos) + Presencial (Coto/Día)" },
-    { mode: "delivery", icon: "🚚", label: "Todo Envío", subLabel: "Sin ir a sucursales (excluye Día LP)" },
-    { mode: "pickup", icon: "🏪", label: "Solo Presencial", subLabel: "$0 envío · Solo cercanos (Coto/Día/Disco)" },
+    { mode: "delivery", icon: "🚚", label: "Envío" },
+    { mode: "hybrid", icon: "🔀", label: "Mixto" },
+    { mode: "pickup", icon: "🏪", label: "Todo presencial" },
   ];
 
   const results = [];
@@ -1483,7 +1405,13 @@ function computeShippingComparison() {
     for (const m of modes) {
       state.shippingMode = m.mode;
       const plans = computeBestPlans(state.dayKey, false);
-      results.push({ ...m, plan: plans.active });
+      const stores = getActiveStores();
+      results.push({
+        ...m,
+        plan: plans.active,
+        included: stores.filter((st) => isStoreAllowedInShippingMode(st)),
+        excluded: stores.filter((st) => !isStoreAllowedInShippingMode(st)),
+      });
     }
   } finally {
     state.shippingMode = prevShipMode;
@@ -1522,7 +1450,11 @@ function computeShippingComparison() {
   });
 }
 
-function renderBestDaysPanel(activePlan) {
+function shortStoreName(st) {
+  return String(state.raw?.store_meta?.[st]?.name || st).split(" / ")[0];
+}
+
+function renderBestDaysPanel(activePlan, shippingComparisonPre = null) {
   const panel = document.getElementById("bestDaysPanel");
   if (!panel || !activePlan || activePlan.activeStores.length === 0) {
     if (panel) panel.classList.add("hidden");
@@ -1553,6 +1485,32 @@ function renderBestDaysPanel(activePlan) {
     if (s.kind === "same_day" && s.dayKey) sameDayByKey[s.dayKey] = s;
   }
 
+  // "Activa" = el plan que realmente muestran el hero y el ticket (mismos súpers y mismo total).
+  const planSig = (p) => (p ? [...p.activeStores].sort().join("+") : "");
+  const isSamePlan = (a, b) => Boolean(a && b) && planSig(a) === planSig(b) && Math.abs(a.totalFinal - b.totalFinal) < 1;
+  const dayCardMatches = [
+    ...(bestMultiDay ? [{ key: "auto", plan: bestMultiDay.plan }] : []),
+    ...Object.keys(cal).map((dKey) => ({ key: dKey, plan: sameDayByKey[dKey]?.plan })),
+  ].filter((c) => isSamePlan(c.plan, activePlan));
+  const activeDayCardKey = (dayCardMatches.find((c) => c.key === state.dayKey) || dayCardMatches[0])?.key ?? null;
+  const preferredScenarioKind = isCustomSingleStore
+    ? "single_store"
+    : state.dayKey !== "auto"
+      ? "same_day"
+      : state.planMode === "pair"
+        ? "multi_day"
+        : null;
+  const matchingScenarios = scenarios.filter((sc) => isSamePlan(sc.plan, activePlan));
+  const activeScenario =
+    matchingScenarios.find(
+      (sc) =>
+        sc.kind === preferredScenarioKind &&
+        (sc.kind !== "same_day" || sc.dayKey === state.dayKey) &&
+        (sc.kind !== "single_store" || sc.forcedStore === currentSingleStore)
+    ) ||
+    matchingScenarios[0] ||
+    null;
+
   // Verdict en 1 línea: .verdict-pill + máx. 1 .verdict-split principal si hay gap importante
   let mainSplitBullet = "";
   const gapSameDay = bestMultiDay && bestSameDay
@@ -1578,7 +1536,7 @@ function renderBestDaysPanel(activePlan) {
   const verdictHtml = cheapestComplete
     ? `
       <div class="best-day-verdict">
-        <span class="verdict-pill">🏆 Opción más barata: <strong>${esc(cheapestComplete.title)}</strong> ($${fmtMoney(cheapestComplete.plan.totalFinal)} final · ${esc(cheapestComplete.storesLine)})</span>
+        <span class="verdict-pill">🏆 Más barata: <strong>${esc(cheapestComplete.title.replace(/^[^\wÁÉÍÓÚáéíóúÑñ]+/u, "").trim())}</strong> · $${fmtMoney(cheapestComplete.plan.totalFinal)} · ${esc(cheapestComplete.plan.activeStores.map(shortStoreName).join(" + "))}</span>
         ${mainSplitBullet}
       </div>
     `
@@ -1587,7 +1545,7 @@ function renderBestDaysPanel(activePlan) {
   // Tira superior: tarjeta "Distintos días" + los 6 días de la semana (cada uno re-optimizado)
   const multiCardHtml = bestMultiDay
     ? (() => {
-        const isSelected = state.dayKey === "auto" && !isCustomSingleStore;
+        const isSelected = activeDayCardKey === "auto";
         const isWinner = cheapestComplete?.id === bestMultiDay.id;
         const p = bestMultiDay.plan;
         const storeBadges = p.activeStores
@@ -1600,7 +1558,7 @@ function renderBestDaysPanel(activePlan) {
           })
           .join("");
         return `
-          <button type="button" class="day-card day-card-multi ${isSelected ? "selected" : ""} ${isWinner ? "winner" : ""}" data-select-day="auto">
+          <button type="button" class="day-card day-card-multi ${isSelected ? "selected" : ""} ${isWinner ? "winner" : ""}" data-select-day="auto" aria-pressed="${isSelected}">
             <div class="day-card-top">
               <span class="day-card-name">🔀 Distintos días</span>
               <span class="day-card-badges">
@@ -1624,7 +1582,8 @@ function renderBestDaysPanel(activePlan) {
       const fallbackDay = days.find((x) => x.dKey === dKey);
       const totalFinal = dp ? dp.totalFinal : (fallbackDay?.totalFinal || 0);
       const totalReint = dp ? dp.totalReintegro : (fallbackDay?.totalReintegro || 0);
-      const isSelected = state.dayKey === dKey && !isCustomSingleStore;
+      const isSelected = activeDayCardKey === dKey;
+      const isDayFilter = !isSelected && state.dayKey === dKey;
       const isWinner = sc && cheapestComplete?.id === sc.id;
       const isToday = dKey === detectTodayDayKey();
       const storesUsed = dp ? dp.activeStores : activePlan.activeStores;
@@ -1646,7 +1605,7 @@ function renderBestDaysPanel(activePlan) {
         : (totalReint > 0 ? "text-green" : "muted");
 
       return `
-        <button type="button" class="day-card ${isSelected ? "selected" : ""} ${isWinner ? "winner" : ""}" data-select-day="${esc(dKey)}">
+        <button type="button" class="day-card ${isSelected ? "selected" : ""} ${isDayFilter ? "day-filter-on" : ""} ${isWinner ? "winner" : ""}" data-select-day="${esc(dKey)}" aria-pressed="${isSelected}">
           <div class="day-card-top">
             <span class="day-card-name">${esc(dObj.day_name || dKey)}</span>
             <span class="day-card-badges">
@@ -1666,14 +1625,10 @@ function renderBestDaysPanel(activePlan) {
   const scenariosRowsHtml = scenarios
     .map((sc) => {
       const p = sc.plan;
-      const isCurrent = sc.kind === "single_store"
-        ? (currentSingleStore === sc.forcedStore && (state.dayKey === sc.targetDayKey || sc.targetDayKey === "auto"))
-        : (sc.kind === "multi_day"
-          ? (state.dayKey === "auto" && !isCustomSingleStore && state.planMode !== "single")
-          : (state.dayKey === sc.dayKey && !isCustomSingleStore));
+      const isCurrent = activeScenario?.id === sc.id;
       const shipTxt = p.shippingTotal > 0 ? `Envío +$${fmtMoney(p.shippingTotal)}` : "Presencial $0 envío";
       return `
-        <button type="button" class="scenario-row ${isCurrent ? "active" : ""} tier-${sc.diffInfo.tier}" data-scenario-id="${esc(sc.id)}">
+        <button type="button" class="scenario-row ${isCurrent ? "active" : ""} tier-${sc.diffInfo.tier}" data-scenario-id="${esc(sc.id)}" aria-pressed="${isCurrent}">
           <div class="scenario-main">
             <div class="scenario-title-line">
               <span class="scenario-title">${esc(sc.title)}</span>
@@ -1683,7 +1638,7 @@ function renderBestDaysPanel(activePlan) {
           </div>
           <div class="scenario-numbers">
             <div class="scenario-price">$${fmtMoney(p.totalFinal)}</div>
-            <div class="scenario-diff-pill tier-${sc.diffInfo.tier}">${esc(sc.diffInfo.badge)}</div>
+            <div class="scenario-diff-pill tier-${sc.diffInfo.tier}" title="${esc(sc.diffInfo.badge)}">${esc(sc.diffInfo.shortBadge)}</div>
           </div>
         </button>
       `;
@@ -1749,7 +1704,7 @@ function renderBestDaysPanel(activePlan) {
         ? c.diffInfo.shortBadge
         : isBest
           ? "🏆 Más barato"
-          : `+$${fmtMoney(c.diffFromBest)} (${c.diffInfo.shortBadge})`;
+          : c.diffInfo.shortBadge;
       const diffCls = isBest
         ? "pay-cmp-best"
         : c.diffInfo.tier === "high"
@@ -1758,7 +1713,7 @@ function renderBestDaysPanel(activePlan) {
             ? "diff-tier-mid"
             : "diff-tier-low";
       return `
-        <button type="button" class="pay-cmp-card ${isSelected ? "active" : ""}" data-select-paymode="${esc(c.mode)}">
+        <button type="button" class="pay-cmp-card ${isSelected ? "active" : ""}" data-select-paymode="${esc(c.mode)}" aria-pressed="${isSelected}">
           <div class="pay-cmp-top">
             <span class="pay-cmp-title">${c.icon} ${esc(c.label)}</span>
             <span class="pay-cmp-price">$${fmtMoney(c.plan.totalFinal)}</span>
@@ -1770,14 +1725,12 @@ function renderBestDaysPanel(activePlan) {
     })
     .join("");
 
-  const bestDayTabName = bestSameDay?.title?.replace("📅 ", "") || bestDay?.dayName || "Hoy";
-  const bestDayTabPrice = bestSameDay?.plan?.totalFinal ?? bestDay?.totalFinal ?? activePlan.totalFinal;
   const bestPayObj = paymentComparison.find((c) => c.diffFromBest === 0) || paymentComparison.find((c) => c.plan);
   const bestPayLabel = bestPayObj?.plan
     ? `${bestPayObj.label} $${fmtMoney(bestPayObj.plan.totalFinal)}`
     : "Comparar";
 
-  const shippingComparison = computeShippingComparison();
+  const shippingComparison = shippingComparisonPre || computeShippingComparison();
   const bestShipObj = shippingComparison.find((c) => c.diffFromBest === 0) || shippingComparison.find((c) => c.plan);
   const bestShipLabel = bestShipObj?.plan
     ? `${bestShipObj.label} $${fmtMoney(bestShipObj.plan.totalFinal)}`
@@ -1799,25 +1752,55 @@ function renderBestDaysPanel(activePlan) {
           : c.diffInfo.tier === "mid"
             ? "diff-tier-mid"
             : "diff-tier-low";
-      const storesTxt = (c.plan.activeStores || [])
-        .map((st) => (storeMeta[st]?.name || st).replace(" Digital / Sucursal", "").replace(" Online", ""))
-        .join(" + ");
+      const storesTxt = (c.plan.activeStores || []).map(shortStoreName).join(" + ");
+      const inclTxt = (c.included || []).map(shortStoreName).join(", ");
+      const exclTxt = (c.excluded || []).map(shortStoreName).join(", ");
       const shipTxt = c.plan.shippingTotal > 0 ? `Envío $${fmtMoney(c.plan.shippingTotal)}` : "$0 envío";
       return `
-        <button type="button" class="pay-cmp-card ${isSelected ? "active" : ""}" data-select-shipmode="${esc(c.mode)}">
+        <button type="button" class="pay-cmp-card ${isSelected ? "active" : ""}" data-select-shipmode="${esc(c.mode)}" aria-pressed="${isSelected}">
           <div class="pay-cmp-top">
             <span class="pay-cmp-title">${c.icon} ${esc(c.label)}</span>
             <span class="pay-cmp-price">$${fmtMoney(c.plan.totalFinal)}</span>
           </div>
           <div class="pay-cmp-split">${esc(storesTxt || "Sin súpers")} · ${shipTxt} · ${c.plan.foundCount}/${c.plan.itemsCount} prod.</div>
           <div class="pay-cmp-diff ${diffCls}">${esc(diffText)}</div>
+          <div class="pay-cmp-scope">Incluye: ${esc(inclTxt || "—")}${exclTxt ? ` · Fuera: ${esc(exclTxt)}` : ""}</div>
         </button>
       `;
     })
     .join("");
 
+  const BEST_DAYS_TABS = ["days", "shipping", "payment", "scenarios", "promos"];
+  if (!BEST_DAYS_TABS.includes(state.bestDaysTab)) state.bestDaysTab = "days";
   state.promosExpanded = state.bestDaysTab === "promos";
   const activeTab = state.bestDaysTab;
+
+  // Delta en la pestaña solo si esa dimensión tiene una opción más barata que el plan activo (más que el umbral marginal).
+  const sameCoverage = (p) => p && p.foundCount >= activePlan.foundCount;
+  const minTotal = (plansList) => {
+    const vals = plansList.filter(sameCoverage).map((p) => p.totalFinal);
+    return vals.length > 0 ? Math.min(...vals) : Infinity;
+  };
+  const tabDeltaHtml = (minVal) => {
+    const d = activePlan.totalFinal - minVal;
+    return state.planMode !== "custom" && Number.isFinite(minVal) && d > marginalMax ? ` <span class="tab-delta">−$${fmtMoney(d)}</span>` : "";
+  };
+  const tabDefs = [
+    {
+      id: "days",
+      label: "📅 Día",
+      delta: tabDeltaHtml(minTotal([bestMultiDay?.plan, ...Object.values(sameDayByKey).map((s) => s.plan)])),
+    },
+    { id: "shipping", label: "🚚 Entrega", delta: tabDeltaHtml(minTotal(shippingComparison.map((c) => c.plan))) },
+    { id: "payment", label: "💳 Pago", delta: tabDeltaHtml(minTotal(paymentComparison.map((c) => c.plan))) },
+    { id: "scenarios", label: `📊 Todas (${scenarios.length})`, delta: tabDeltaHtml(minTotal([cheapestComplete?.plan])) },
+    { id: "promos", label: `🏷️ Promos (${filteredHighlights.length})`, delta: "" },
+  ];
+  const tabsHtml = tabDefs
+    .map(
+      (t) => `<button type="button" role="tab" id="bd-tab-${t.id}" aria-controls="bd-panel" aria-selected="${activeTab === t.id}" tabindex="${activeTab === t.id ? "0" : "-1"}" class="best-days-tab ${activeTab === t.id ? "active" : ""}" data-bestdays-tab="${t.id}">${esc(t.label)}${t.delta}</button>`
+    )
+    .join("");
 
   panel.innerHTML = `
     <div class="best-days-header">
@@ -1830,23 +1813,11 @@ function renderBestDaysPanel(activePlan) {
       </div>
     </div>
 
-    <div class="best-days-tabs" role="tablist" aria-label="Análisis de días, entrega, pago, escenarios y promos">
-      <button type="button" role="tab" aria-selected="${activeTab === "days"}" class="best-days-tab ${activeTab === "days" ? "active" : ""}" data-bestdays-tab="days">
-        📅 Días (Mejor: ${esc(bestDayTabName)} $${fmtMoney(bestDayTabPrice)})
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === "shipping"}" class="best-days-tab ${activeTab === "shipping" ? "active" : ""}" data-bestdays-tab="shipping">
-        🚚 Entrega (${esc(bestShipLabel)})
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === "payment"}" class="best-days-tab ${activeTab === "payment" ? "active" : ""}" data-bestdays-tab="payment">
-        💳 Pago (${esc(bestPayLabel)})
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === "scenarios"}" class="best-days-tab ${activeTab === "scenarios" ? "active" : ""}" data-bestdays-tab="scenarios">
-        📊 Escenarios (${scenarios.length})
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === "promos"}" class="best-days-tab ${activeTab === "promos" ? "active" : ""}" data-bestdays-tab="promos">
-        🏷️ Promos del día (${filteredHighlights.length})
-      </button>
+    <div class="best-days-tabs" role="tablist" aria-label="Comparar por día, entrega, pago, todas las opciones y promos">
+      ${tabsHtml}
     </div>
+
+    <div role="tabpanel" id="bd-panel" aria-labelledby="bd-tab-${activeTab}">
 
     ${
       activeTab === "days"
@@ -1861,7 +1832,7 @@ function renderBestDaysPanel(activePlan) {
       activeTab === "shipping"
         ? `<div class="payment-compare-section">
             <div class="payment-compare-head">
-              <span>🚚 <strong>Solo Envío vs Mixto vs Solo Presencial</strong> — En Solo Presencial se excluyen Carrefour y ChangoMás (lejanos); en Todo Envío queda fuera Día LP.</span>
+              <span>🚚 <strong>Envío vs Mixto vs Todo presencial</strong> — según los súpers que marcaste para envío o para ir al local.</span>
             </div>
             <div class="payment-compare-strip">
               ${shippingCompareHtml}
@@ -1902,6 +1873,7 @@ function renderBestDaysPanel(activePlan) {
               })()
             }
             <div class="scenarios-list">
+              ${activeScenario ? "" : `<div class="scenario-row scenario-current-custom">Tu armado actual: <strong>$${fmtMoney(activePlan.totalFinal)}</strong></div>`}
               ${scenariosRowsHtml}
             </div>
           </div>`
@@ -1923,14 +1895,29 @@ function renderBestDaysPanel(activePlan) {
           </div>`
         : ""
     }
+    </div>
   `;
 
   panel.querySelectorAll("[data-bestdays-tab]").forEach((btn) => {
+    btn.addEventListener("keydown", (e) => {
+      const idx = BEST_DAYS_TABS.indexOf(btn.dataset.bestdaysTab);
+      let next = null;
+      if (e.key === "ArrowRight") next = BEST_DAYS_TABS[(idx + 1) % BEST_DAYS_TABS.length];
+      else if (e.key === "ArrowLeft") next = BEST_DAYS_TABS[(idx - 1 + BEST_DAYS_TABS.length) % BEST_DAYS_TABS.length];
+      else if (e.key === "Home") next = BEST_DAYS_TABS[0];
+      else if (e.key === "End") next = BEST_DAYS_TABS[BEST_DAYS_TABS.length - 1];
+      if (!next) return;
+      e.preventDefault();
+      state.bestDaysTab = next;
+      state.promosExpanded = next === "promos";
+      renderBestDaysPanel(activePlan, shippingComparison);
+      panel.querySelector(`[data-bestdays-tab="${next}"]`)?.focus();
+    });
     btn.addEventListener("click", () => {
       const tab = btn.dataset.bestdaysTab;
-      state.bestDaysTab = state.bestDaysTab === tab ? null : tab;
+      state.bestDaysTab = tab;
       state.promosExpanded = state.bestDaysTab === "promos";
-      renderBestDaysPanel(activePlan);
+      preserveFocus(() => renderBestDaysPanel(activePlan, shippingComparison));
     });
   });
 
@@ -2005,43 +1992,98 @@ function renderBestDaysPanel(activePlan) {
 
   panel.querySelector("#toggleAllStoresPromosBtn")?.addEventListener("click", () => {
     state.showAllPromoStores = !state.showAllPromoStores;
-    renderBestDaysPanel(activePlan);
+    preserveFocus(() => renderBestDaysPanel(activePlan, shippingComparison));
   });
 }
 
-function renderHeroAndPlans(plans) {
+const SHIP_MODE_LABELS = { delivery: "🚚 Envío", hybrid: "🔀 Mixto", pickup: "🏪 Todo presencial" };
+const PAY_MODE_LABELS = { mixed: "Mixto", credit: "Crédito", debit: "Débito" };
+
+function renderHeroAndPlans(plans, shippingComparisonPre = null) {
   const { single, pair, custom, active } = plans;
   const headline = document.getElementById("heroHeadline");
   const subtext = document.getElementById("heroSubtext");
+  const eyebrow = document.getElementById("heroEyebrow");
 
   if (!active) return;
 
-  const storeNames = active.activeStores.map((s) => state.raw?.store_meta?.[s]?.name || s).join(" + ");
-  headline.textContent = `${storeNames} — Pagás $${fmtMoney(active.totalFinal)} estimado`;
+  const todayKey = detectTodayDayKey();
+  const { marginalMax } = getSavingThresholds();
 
-  const parts = [];
-  if (active.totalProductDiscount > 0) parts.push(`-$${fmtMoney(active.totalProductDiscount)} en ofertas`);
-  if (active.totalReintegro > 0) parts.push(`-$${fmtMoney(active.totalReintegro)} con tarjeta/fidelidad`);
-  if (active.shippingTotal > 0) {
-    const pickupNames = active.activeStores
-      .filter((s) => active.byStore[s]?.shippingMode === "pickup")
-      .map((s) => (state.raw?.store_meta?.[s]?.name || s).split(" ")[0]);
-    parts.push(
-      pickupNames.length > 0
-        ? `+$${fmtMoney(active.shippingTotal)} envío (${pickupNames.join(", ")} $0 presencial)`
-        : `+$${fmtMoney(active.shippingTotal)} de envío`
-    );
-  } else {
-    parts.push("retiro / presencial sin costo");
+  if (eyebrow) {
+    const isAuto = state.planMode === "auto_best" && state.dayKey === "auto";
+    eyebrow.textContent = `${isAuto ? "💡 Mejor opción" : "🧭 Tu elección"} con ${SHIP_MODE_LABELS[state.shippingMode] || "🚚 Envío"} · 💳 pago ${PAY_MODE_LABELS[state.paymentMode] || "Mixto"}`;
   }
-  subtext.textContent = `${active.foundCount}/${active.itemsCount} productos · ${parts.join(" · ")}`;
+
+  // Línea de decisión: qué día, en qué súper y con qué medio de pago (todo dato dinámico pasa por esc()).
+  let todayCost = 0;
+  let todayDiffers = false;
+  const decisionParts = active.activeStores.map((st) => {
+    const b = active.byStore[st] || {};
+    const promo = b.promo;
+    const name = `<strong>${esc(shortStoreName(st))}</strong>`;
+    const promoApplies = Boolean(promo && promo.pct > 0 && b.reintegro > 0);
+    const dayMismatch = promoApplies && Boolean(promo.day_key) && promo.day_key !== todayKey;
+    if (dayMismatch) todayDiffers = true;
+    todayCost += (dayMismatch ? Number(b.subtotal || 0) : Number(b.neto || 0)) + Number(b.shippingFee || 0);
+    if (!promoApplies) return `en ${name}, cualquier día`;
+    const dayPart = promo.day_name ? `el <strong>${esc(promo.day_name)}</strong> ` : "";
+    const payPart = promo.payment
+      ? ` pagando con <strong>${esc(promo.payment)}</strong>`
+      : promo.label
+        ? ` con <strong>${esc(promo.label)}</strong>`
+        : "";
+    return `${dayPart}en ${name}${payPart}`;
+  });
+
+  const eqCells = [`<span class="eq-cell"><span class="eq-label">Góndola</span> $${fmtMoney(active.totalGondola)}</span>`];
+  if (active.shippingTotal > 0) {
+    eqCells.push(`<span class="eq-op" aria-hidden="true">+</span><span class="eq-cell"><span class="eq-label">Envío</span> $${fmtMoney(active.shippingTotal)}</span>`);
+  }
+  if (active.totalReintegro > 0) {
+    eqCells.push(`<span class="eq-op" aria-hidden="true">−</span><span class="eq-cell eq-green"><span class="eq-label">Reintegro</span> $${fmtMoney(active.totalReintegro)}</span>`);
+  }
+  eqCells.push(`<span class="eq-op" aria-hidden="true">=</span><span class="eq-cell eq-total"><span class="eq-label">Neto</span> $${fmtMoney(active.totalFinal)}</span>`);
+
+  headline.innerHTML = `
+    <h2 class="hero-title hero-decision">Comprá ${decisionParts.join(" · ")}</h2>
+    <div class="hero-total-row">
+      <span class="hero-total">$${fmtMoney(active.totalFinal)}</span>
+      <span class="hero-total-label">Neto estimado con reintegro</span>
+    </div>
+    <div class="hero-equation" title="El reintegro es teórico: según el banco puede acreditarse días después.">${eqCells.join("")}</div>
+  `;
+
+  const metaParts = [`${active.foundCount}/${active.itemsCount} productos`];
+  if (active.totalSavings > 0) metaParts.push(`<span class="text-green">Ahorrás $${fmtMoney(active.totalSavings)} vs precio de lista</span>`);
+  let detailsHtml = `<p class="muted hero-meta">${metaParts.join(" · ")}</p>`;
+  if (todayDiffers) {
+    detailsHtml += `<p class="hero-day-warn">Hoy no aplica: comprando hoy pagarías ≈ $${fmtMoney(todayCost)}</p>`;
+  }
+  const shipCmp = shippingComparisonPre || computeShippingComparison();
+  const cheaperShip = shipCmp
+    .filter((c) => c.plan && c.mode !== state.shippingMode && c.plan.foundCount >= active.foundCount)
+    .sort((a, b) => a.plan.totalFinal - b.plan.totalFinal)[0];
+  if (state.planMode !== "custom" && cheaperShip && cheaperShip.plan.totalFinal < active.totalFinal - marginalMax) {
+    const diff = active.totalFinal - cheaperShip.plan.totalFinal;
+    detailsHtml += `<button type="button" class="hero-nudge" data-switch-ship="${esc(cheaperShip.mode)}">${esc(cheaperShip.icon)} Con ${esc(cheaperShip.label)} pagás $${fmtMoney(cheaperShip.plan.totalFinal)} (−$${fmtMoney(diff)}) · Cambiar</button>`;
+  }
+  subtext.innerHTML = detailsHtml;
+  subtext.querySelector("[data-switch-ship]")?.addEventListener("click", (e) => {
+    const mode = e.currentTarget.dataset.switchShip;
+    state.shippingMode = mode;
+    state.storeModeOverrides = {};
+    state.promoOverrides = {};
+    syncSegmented("#shippingToggle", mode);
+    renderAll();
+  });
 
   const pills = [];
   if (single) {
-    const sName = single.activeStores.map((s) => state.raw?.store_meta?.[s]?.name || s).join("");
+    const sName = single.activeStores.map(shortStoreName).join("");
     const isAct = active === single;
     pills.push(`
-      <button type="button" class="plan-pill ${isAct ? "active" : ""}" data-plan="single">
+      <button type="button" class="plan-pill ${isAct ? "active" : ""}" data-plan="single" aria-pressed="${isAct}">
         <div class="plan-pill-top">
           <span>🏪 1 solo súper</span>
           <span>$${fmtMoney(single.totalFinal)}</span>
@@ -2054,12 +2096,15 @@ function renderHeroAndPlans(plans) {
   if (pair && single) {
     const diff = Number((single.totalFinal - pair.totalFinal).toFixed(2));
     const isAct = active === pair;
-    const pNames = pair.activeStores.map((s) => state.raw?.store_meta?.[s]?.name || s).join(" + ");
+    const pNames = pair.activeStores.map(shortStoreName).join(" + ");
+    const shipDelta = Number((pair.shippingTotal - single.shippingTotal).toFixed(2));
     const subLabel = diff > 0
       ? `Ahorrás $${fmtMoney(diff)} extra vs 1 súper`
-      : `+$${fmtMoney(Math.abs(diff))} más caro por envío`;
+      : shipDelta > 0 && Math.abs(diff) <= shipDelta
+        ? `+$${fmtMoney(Math.abs(diff))} vs 1 súper (2º envío $${fmtMoney(shipDelta)})`
+        : `+$${fmtMoney(Math.abs(diff))} vs 1 súper`;
     pills.push(`
-      <button type="button" class="plan-pill ${isAct ? "active" : ""}" data-plan="pair">
+      <button type="button" class="plan-pill ${isAct ? "active" : ""}" data-plan="pair" aria-pressed="${isAct}">
         <div class="plan-pill-top">
           <span>✂️ Dividir en 2</span>
           <span>$${fmtMoney(pair.totalFinal)}</span>
@@ -2072,7 +2117,7 @@ function renderHeroAndPlans(plans) {
   if (custom) {
     const isAct = active === custom;
     pills.push(`
-      <button type="button" class="plan-pill ${isAct ? "active" : ""}" data-plan="custom">
+      <button type="button" class="plan-pill ${isAct ? "active" : ""}" data-plan="custom" aria-pressed="${isAct}">
         <div class="plan-pill-top">
           <span>✋ Armado manual</span>
           <span>$${fmtMoney(custom.totalFinal)}</span>
@@ -2094,10 +2139,11 @@ function renderHeroAndPlans(plans) {
 }
 
 function renderAvatarHtml(imageUrl, catIcon, altText) {
-  if (imageUrl) {
+  const imgSrc = imageUrl ? safeUrl(imageUrl) : "#";
+  if (imgSrc !== "#") {
     return `
       <div class="prod-avatar">
-        <img src="${esc(imageUrl)}" alt="${esc(altText)}" class="prod-thumb" loading="lazy"
+        <img src="${esc(imgSrc)}" alt="${esc(altText)}" class="prod-thumb" loading="lazy"
              onerror="this.classList.add('hidden'); this.nextElementSibling.classList.remove('hidden');">
         <span class="prod-cat-icon hidden">${catIcon}</span>
         <span class="prod-cat-badge" title="Categoría">${catIcon}</span>
@@ -2167,7 +2213,8 @@ function renderProducts(activePlan) {
     const hasDia = Boolean(activePlan?.activeStores?.includes("dia"));
     quickDiaBtn.classList.toggle("hidden", !hasDia);
     quickDiaBtn.disabled = Boolean(state.diaStockLoading);
-    quickDiaBtn.textContent = state.diaStockLoading ? "⏳ Día 7y40..." : "🔎 Stock Día 7y40";
+    quickDiaBtn.textContent = state.diaStockLoading ? "⏳ Stock Día..." : "🔎 Stock Día";
+    quickDiaBtn.title = `Verificar stock en ${diaBranch()}`;
   }
 
   const filtered = rows
@@ -2199,13 +2246,17 @@ function renderProducts(activePlan) {
 
       // Find cheapest effective subtotal across stores + best volume promo suggestion
       let minSub = Infinity;
+      let cheapestStore = null;
       let volSuggestion = null;
       for (const st of getActiveStores()) {
         if (!isStoreAllowedInShippingMode(st)) continue;
         const c = getCandidateForRow(row, st);
         if (!c) continue;
         const pricing = computeEffectiveItemPricing(c, qty);
-        if (pricing.subtotal < minSub) minSub = pricing.subtotal;
+        if (pricing.subtotal < minSub - 0.01) {
+          minSub = pricing.subtotal;
+          cheapestStore = st;
+        }
         if (pricing.upgradePromo && (!volSuggestion || pricing.upgradePromo.discount_pct > volSuggestion.promo.discount_pct)) {
           volSuggestion = { storeKey: st, storeName: state.raw?.store_meta?.[st]?.name || st, promo: pricing.upgradePromo };
         }
@@ -2217,7 +2268,7 @@ function renderProducts(activePlan) {
         const allowed = isStoreAllowedInShippingMode(st);
         const storePref = state.raw?.medios_pago?.store_channel_preferences?.[st];
         if (!cand) {
-          const missTxt = st === "dia" ? "Sin stock en 7 y 40" : "Sin stock";
+          const missTxt = st === "dia" ? `Sin stock en ${esc(diaBranch())}` : "Sin stock";
           return `
             <button type="button" class="store-chip chip-missing" disabled>
               <div class="chip-top"><span class="chip-store-name">${esc(storeName)}</span></div>
@@ -2231,37 +2282,50 @@ function renderProducts(activePlan) {
           ? Math.round((1 - pricing.subtotal / pricing.listSubtotal) * 100)
           : 0;
         const isSelected = selectedStore === st;
-        const isCheapest = allowed && Math.abs(pricing.subtotal - minSub) < 0.01;
+        const isCheapest = allowed && st === cheapestStore;
         const isAlt = cand.variant_mode === "alternative" || (targetEans.length > 0 && cand.ean && !targetEans.includes(cand.ean));
 
         const cleanTag = !pricing.appliedVolLabel && cand.promos?.length
           ? cleanPromoTag(cand.promos[0])
           : "";
 
-        const badgeList = [];
-        if (isSelected) badgeList.push(`<span class="badge-picked">Elegido</span>`);
-        if (pricing.appliedVolLabel) badgeList.push(`<span class="badge-vol-applied">${esc(pricing.appliedVolLabel)}</span>`);
-        else if (offPct > 0) badgeList.push(`<span class="badge-off">-${offPct}%</span>`);
-        else if (cleanTag) badgeList.push(`<span class="badge-off">${esc(cleanTag)}</span>`);
-        if (!allowed) badgeList.push(`<span class="badge-no-deliv">Sin envío</span>`);
-        if (isAlt) badgeList.push(`<span class="badge-alt">Alternativa</span>`);
-        const renderedBadges = (showDetails ? badgeList : badgeList.slice(0, 2)).join("");
+        // Prioritarios (nunca se recortan): Más barato, Alternativa, Sin envío. Después: Elegido y descuentos.
+        const keyBadges = [];
+        if (isCheapest) keyBadges.push(`<span class="badge-best">✓ Más barato</span>`);
+        if (isAlt) keyBadges.push(`<span class="badge-alt">Alternativa</span>`);
+        if (!allowed) keyBadges.push(`<span class="badge-no-deliv">Sin envío</span>`);
+        const promoBadges = [];
+        if (isSelected) promoBadges.push(`<span class="badge-picked">Elegido</span>`);
+        if (pricing.appliedVolLabel) promoBadges.push(`<span class="badge-off badge-applied">✓ ${esc(pricing.appliedVolLabel)}</span>`);
+        else if (offPct > 0) promoBadges.push(`<span class="badge-off badge-applied">✓ -${offPct}%</span>`);
+        if (pricing.upgradePromo) {
+          promoBadges.push(`<span class="badge-promo-avail">Llevando ${esc(pricing.upgradePromo.buy_qty)}: ${esc(pricing.upgradePromo.label)}</span>`);
+        } else if (!pricing.appliedVolLabel && offPct === 0 && cleanTag) {
+          promoBadges.push(`<span class="badge-promo-avail">${esc(cleanTag)}</span>`);
+        }
+        const renderedBadges = [...keyBadges, ...(showDetails ? promoBadges : promoBadges.slice(0, 2))].join("");
+        const deltaVsCheapest = pricing.subtotal - minSub;
+        const chipAria = `${storeName}: $${fmtMoney(pricing.subtotal)}${isCheapest ? ", más barato" : deltaVsCheapest > 1 ? `, $${fmtMoney(deltaVsCheapest)} más caro` : ""}${isSelected ? ", elegido" : ""}${isAlt ? `, alternativa: ${cand.name}` : ""}`;
+        const unitFactor = Number(cand.price) > 0 ? pricing.subtotal / (Number(cand.price) * qty) : 1;
 
         return `
           <button type="button" class="store-chip ${isSelected ? "chip-selected" : ""} ${isCheapest ? "chip-cheapest" : ""} ${!allowed ? "chip-no-delivery" : ""} ${showDetails ? "chip-detailed" : ""}"
-                  ${allowed ? `data-pick-row="${idx}" data-pick-store="${esc(st)}"` : "disabled"}
+                  ${allowed ? `data-pick-row="${idx}" data-pick-store="${esc(st)}" aria-pressed="${isSelected}"` : "disabled"}
+                  aria-label="${esc(chipAria)}"
                   title="${!allowed ? esc(storePref?.notes || `No realiza envíos en ${getUserCity()}: cambiá a Mixto o Presencial`) : esc(cand.name)}">
             <div class="chip-top">
               <span class="chip-store-name">${esc(storeName)}</span>
-              ${showDetails && cand.image_url ? `<img src="${esc(cand.image_url)}" alt="" class="chip-mini-img" loading="lazy" onerror="this.remove()">` : ""}
+              ${showDetails && cand.image_url && safeUrl(cand.image_url) !== "#" ? `<img src="${esc(safeUrl(cand.image_url))}" alt="" class="chip-mini-img" loading="lazy" onerror="this.remove()">` : ""}
             </div>
             <div class="chip-price-line">
               <span class="chip-price">$${fmtMoney(pricing.subtotal)}</span>
               ${pricing.listSubtotal > pricing.subtotal ? `<span class="text-strike">$${fmtMoney(pricing.listSubtotal)}</span>` : ""}
             </div>
+            ${qty > 1 ? `<span class="chip-qty">${esc(qty)} × $${fmtMoney(pricing.subtotal / qty)}</span>` : ""}
+            ${!isSelected && !isCheapest && deltaVsCheapest > 1 ? `<div class="chip-delta">+$${fmtMoney(deltaVsCheapest)}</div>` : ""}
             ${renderedBadges ? `<div class="chip-badges">${renderedBadges}</div>` : ""}
-            ${showDetails ? `<div class="chip-prod-name" title="${esc(cand.name)}">${esc(cand.name)}</div>` : ""}
-            ${showDetails && cand.unit_price ? `<div class="chip-unit">$${fmtMoney(cand.unit_price)}/${esc(cand.unit_base || "u")}</div>` : ""}
+            ${showDetails || isAlt ? `<div class="chip-prod-name" title="${esc(cand.name)}">${esc(cand.name)}</div>` : ""}
+            ${showDetails && cand.unit_price ? `<div class="chip-unit">$${fmtMoney(Number(cand.unit_price) * unitFactor)}/${esc(cand.unit_base || "u")}</div>` : ""}
           </button>
         `;
       }).join("");
@@ -2297,7 +2361,11 @@ function renderProducts(activePlan) {
                 <div class="prod-title">${esc(req.display_name || req.raw)}</div>
                 <div class="prod-meta-row">
                   <span class="policy-pill">${esc(policyText)}</span>
-                  ${selectedCand ? `<span>En ${esc(selectedStoreName)}</span>` : ""}
+                  ${
+                    selectedPricing && cheapestStore && selectedStore !== cheapestStore && selectedPricing.subtotal - minSub > 1
+                      ? `<span class="cheaper-hint">Más barato en ${esc(shortStoreName(cheapestStore))}: −$${fmtMoney(selectedPricing.subtotal - minSub)}</span>`
+                      : ""
+                  }
                 </div>
               </div>
             </div>
@@ -2307,14 +2375,14 @@ function renderProducts(activePlan) {
                 selectedPricing
                   ? `<div class="prod-chosen-price">
                       <span class="prod-chosen-sub">$${fmtMoney(selectedPricing.subtotal)}</span>
-                      <span class="prod-chosen-unit">${qty > 1 ? `${qty} × $${fmtMoney(selectedCand.price)}` : `$${fmtMoney(selectedCand.price)} c/u`}</span>
+                      <span class="prod-chosen-unit">${qty > 1 ? `${qty} × $${fmtMoney(selectedPricing.subtotal / qty)}` : `$${fmtMoney(selectedPricing.subtotal)} c/u`}</span>
                     </div>`
                   : ""
               }
               <div class="qty-stepper">
-                <button type="button" class="qty-btn" data-qty-delta="-1" data-row="${idx}" aria-label="Restar">−</button>
+                <button type="button" class="qty-btn" data-qty-delta="-1" data-row="${idx}" aria-label="Restar una unidad de ${esc(req.display_name || req.raw)}">−</button>
                 <span class="qty-val">${qty}</span>
-                <button type="button" class="qty-btn" data-qty-delta="1" data-row="${idx}" aria-label="Sumar">+</button>
+                <button type="button" class="qty-btn" data-qty-delta="1" data-row="${idx}" aria-label="Sumar una unidad de ${esc(req.display_name || req.raw)}">+</button>
               </div>
             </div>
           </div>
@@ -2434,7 +2502,7 @@ function renderDiaStockBox(diaItems, activePlan) {
 
   let statusHtml = "";
   if (state.diaStockLoading) {
-    statusHtml = `<div class="dia-stock-status">⏳ Consultando stock en tiempo real en Av. 7 Nº 423 (7 y 40)...</div>`;
+    statusHtml = `<div class="dia-stock-status">⏳ Consultando stock en tiempo real en ${esc(diaBranch())}...</div>`;
   } else if (hasMatchedResults) {
     const issueRows = [];
     let okCount = 0;
@@ -2466,14 +2534,14 @@ function renderDiaStockBox(diaItems, activePlan) {
         const icon = r.available_qty > 0 ? "⚠️" : "❌";
         const detail =
           r.available_qty > 0
-            ? `pediste <strong>${it.qty}</strong>, quedan <strong>${r.available_qty}</strong>`
-            : `<strong>sin stock</strong> ahora (pediste ${it.qty})`;
+            ? `pediste <strong>${esc(it.qty)}</strong>, quedan <strong>${esc(r.available_qty)}</strong>`
+            : `<strong>sin stock</strong> ahora (pediste ${esc(it.qty)})`;
         return `
           <div class="dia-stock-warn-row">
             <div class="dia-warn-text">${icon} ${esc(it.product_name)}: ${detail}</div>
             <div class="dia-warn-actions">
-              ${r.available_qty > 0 ? `<button type="button" class="btn-xs-inline" data-dia-adjust-row="${it.row_idx}" data-dia-adjust-qty="${r.available_qty}">Usar ${r.available_qty} u.</button>` : ""}
-              ${alt ? `<button type="button" class="btn-xs-inline" data-dia-move-row="${it.row_idx}" data-dia-move-store="${esc(alt.storeKey)}">Pasar a ${esc(alt.storeName)} ($${fmtMoney(alt.subtotal)})</button>` : ""}
+              ${r.available_qty > 0 ? `<button type="button" class="btn-xs-inline" data-dia-adjust-row="${esc(it.row_idx)}" data-dia-adjust-qty="${esc(r.available_qty)}">Usar ${esc(r.available_qty)} u.</button>` : ""}
+              ${alt ? `<button type="button" class="btn-xs-inline" data-dia-move-row="${esc(it.row_idx)}" data-dia-move-store="${esc(alt.storeKey)}">Pasar a ${esc(alt.storeName)} ($${fmtMoney(alt.subtotal)})</button>` : ""}
             </div>
           </div>
         `;
@@ -2487,13 +2555,13 @@ function renderDiaStockBox(diaItems, activePlan) {
       ${canMoveAll ? `<button type="button" class="btn-xs-inline dia-move-all-btn" data-dia-move-all-issues>🔄 Mover todos los faltantes/parciales a otro súper</button>` : ""}
     `;
   } else {
-    statusHtml = `<div class="dia-stock-hint">Antes de ir a 7 y 40, chequeá en vivo si están todas tus cantidades pedidas.</div>`;
+    statusHtml = `<div class="dia-stock-hint">Antes de ir a ${esc(diaBranch())}, chequeá en vivo si están todas tus cantidades pedidas.</div>`;
   }
 
   return `
     <div class="dia-stock-box">
       <button type="button" class="btn-dia-check" data-check-dia-stock ${state.diaStockLoading ? "disabled" : ""}>
-        ${state.diaStockLoading ? "⏳ Verificando stock en 7 y 40..." : "🔎 Verificar stock ahora en Día 7 y 40"}
+        ${state.diaStockLoading ? `⏳ Verificando stock en ${esc(diaBranch())}...` : `🔎 Verificar stock ahora en ${esc(diaBranch())}`}
       </button>
       ${statusHtml}
     </div>
@@ -2511,9 +2579,9 @@ async function triggerDiaStockCheck(activePlan) {
     state.diaStockCheck = res;
     const s = res?.summary || {};
     if ((s.partial_count || 0) + (s.out_count || 0) > 0) {
-      showToast(`Día 7 y 40: ${s.ok_count} OK, ${s.partial_count} parcial, ${s.out_count} sin stock`);
+      showToast(`Stock en ${diaBranch()}: ${s.ok_count} OK, ${s.partial_count} parcial, ${s.out_count} sin stock`);
     } else {
-      showToast("Día 7 y 40: ¡stock completo para toda tu lista!");
+      showToast(`¡Stock completo en ${diaBranch()} para toda tu lista!`);
     }
   } catch (err) {
     showToast(`Error chequeando stock en Día: ${err.message}`);
@@ -2521,6 +2589,25 @@ async function triggerDiaStockCheck(activePlan) {
     state.diaStockLoading = false;
     renderAll();
   }
+}
+
+function promoPayText(promo) {
+  if (!promo) return "Cualquier medio de pago";
+  if (promo.discount && promo.payment) {
+    return `${promo.day_name ? `${promo.day_name}: ` : ""}${promo.discount} · ${promo.payment}`;
+  }
+  return promo.label || "Cualquier medio de pago";
+}
+
+/** Día de compra de un súper según su promo (si la promo es de un día puntual) y aviso si hoy no aplica. */
+function storeDayLineHtml(b) {
+  const promo = b?.promo;
+  if (!promo?.day_key || !(promo.pct > 0)) return "";
+  const notToday = promo.day_key !== detectTodayDayKey();
+  const withoutPromo = Number(b.subtotal || 0) + Number(b.shippingFee || 0);
+  return `<div class="store-day-line${notToday ? " warn" : ""}">📅 Comprá el <strong>${esc(promo.day_name || promo.day_key)}</strong>${
+    notToday ? ` · Hoy no aplica: sin este descuento pagarías $${fmtMoney(withoutPromo)}` : ""
+  }</div>`;
 }
 
 function renderTicket(activePlan) {
@@ -2574,13 +2661,14 @@ function renderTicket(activePlan) {
             </div>
             <span class="ticket-store-neto">$${fmtMoney(b.neto)}</span>
           </div>
+          ${storeDayLineHtml(b)}
 
           <div class="store-channel-row">
             ${
               deliveryOk
                 ? `<div class="store-mode-toggle" role="group" aria-label="Canal en ${esc(meta.name)}">
-                    <button type="button" class="store-mode-btn ${stMode === "delivery" ? "active" : ""}" data-store-mode="${esc(st)}" data-mode-val="delivery">🚚 Envío ($${fmtMoney(activePlan.shippingFee)})</button>
-                    <button type="button" class="store-mode-btn ${stMode === "pickup" ? "active" : ""}" data-store-mode="${esc(st)}" data-mode-val="pickup">🏪 Presencial ($0)</button>
+                    <button type="button" class="store-mode-btn ${stMode === "delivery" ? "active" : ""}" data-store-mode="${esc(st)}" data-mode-val="delivery" aria-pressed="${stMode === "delivery"}">🚚 Envío ($${fmtMoney(activePlan.shippingFee)})</button>
+                    <button type="button" class="store-mode-btn ${stMode === "pickup" ? "active" : ""}" data-store-mode="${esc(st)}" data-mode-val="pickup" aria-pressed="${stMode === "pickup"}">🏪 Presencial ($0)</button>
                   </div>`
                 : `<span class="store-mode-pill-fixed" title="${esc(stPref?.notes || `Solo compra presencial en ${getUserCity()}`)}">🏪 Solo presencial ($0 · ${esc(branchLabel)})</span>`
             }
@@ -2588,9 +2676,9 @@ function renderTicket(activePlan) {
             ${!deliveryOk ? `<span class="remote-hint" title="${esc(stPref?.notes || "")}">🚫 Sin envíos</span>` : ""}
           </div>
 
-          <select class="promo-select" data-store-promo="${esc(st)}" aria-label="Tarjeta o promo para ${esc(meta.name)}">
+          <select class="promo-select" data-store-promo="${esc(st)}" aria-label="Tarjeta o promo para ${esc(meta.name)}" title="${esc(b.promo?.label || "")}">
             ${options
-              .map((o) => `<option value="${esc(o.id)}" ${o.id === b.promo?.id ? "selected" : ""}>${esc(o.label)}</option>`)
+              .map((o) => `<option value="${esc(o.id)}" title="${esc(o.label)}" ${o.id === b.promo?.id ? "selected" : ""}>${esc(o.label)}</option>`)
               .join("")}
           </select>
 
@@ -2604,17 +2692,17 @@ function renderTicket(activePlan) {
           }
 
           <details class="ticket-store-details">
-            <summary class="ticket-store-details-summary">Ver desglose y pago (${b.paymentSide === "credit" ? "💳 Crédito" : "💵 En cuenta"}) ▾</summary>
+            <summary class="ticket-store-details-summary">Ver desglose y pago · ${b.paymentSide === "credit" ? "💳 Crédito" : "💵 Débito / en cuenta"}</summary>
             <div class="ticket-store-details-body">
               <div class="store-pay-row">
                 <div class="store-mode-toggle" role="group" aria-label="Forma de pago en ${esc(meta.name)}">
-                  <button type="button" class="store-mode-btn ${b.paymentSide === "credit" ? "active" : ""}" data-store-pay="${esc(st)}" data-pay-val="credit">💳 Crédito (mes sig.)</button>
-                  <button type="button" class="store-mode-btn ${b.paymentSide === "debit" ? "active" : ""}" data-store-pay="${esc(st)}" data-pay-val="debit">💵 En cuenta</button>
+                  <button type="button" class="store-mode-btn ${b.paymentSide === "credit" ? "active" : ""}" data-store-pay="${esc(st)}" data-pay-val="credit" aria-pressed="${b.paymentSide === "credit"}">💳 Crédito (mes sig.)</button>
+                  <button type="button" class="store-mode-btn ${b.paymentSide === "debit" ? "active" : ""}" data-store-pay="${esc(st)}" data-pay-val="debit" aria-pressed="${b.paymentSide === "debit"}">💵 En cuenta</button>
                 </div>
               </div>
 
               ${
-                b.promo?.condition
+                b.promo?.condition && !/node scripts\/|\.json\b/i.test(b.promo.condition)
                   ? `<div class="promo-cond-hint">ℹ️ ${esc(b.promo.condition)}${b.capped && b.promo.cap_ars > 0 ? ` <strong>(Alcanzó tope de $${fmtMoney(b.promo.cap_ars)})</strong>` : ""}</div>`
                   : ""
               }
@@ -2638,10 +2726,10 @@ function renderTicket(activePlan) {
                        <div class="receipt-row text-green"><span>Ofertas de productos</span><span>-$${fmtMoney(b.product_discount)}</span></div>`
                     : ""
                 }
-                <div class="receipt-row"><span>Pagás en el súper</span><strong>$${fmtMoney(b.subtotal)}</strong></div>
+                <div class="receipt-row"><span>Góndola (cobra la caja)</span><strong>$${fmtMoney(b.subtotal)}</strong></div>
                 ${
                   b.reintegro > 0
-                    ? `<div class="receipt-row text-green"><span>${showBankTicketDiff ? "Ahorro extra tarjeta vs góndola" : "Ahorro tarjeta / fidelidad"}${b.capped ? " (tope)" : ""}</span><span>-$${fmtMoney(b.reintegro)}</span></div>`
+                    ? `<div class="receipt-row text-green"><span>${showBankTicketDiff ? "Reintegro extra vs góndola" : "Reintegro / descuento tarjeta"}${b.capped ? " (tope)" : ""}</span><span>-$${fmtMoney(b.reintegro)}</span></div>`
                     : ""
                 }
                 ${
@@ -2649,7 +2737,7 @@ function renderTicket(activePlan) {
                     ? `<div class="receipt-row muted-row"><span>Reintegro/dto. tarjeta s/ lista</span><span>-$${fmtMoney(b.bankRefundTicket)}</span></div>`
                     : ""
                 }
-                <div class="receipt-row strong"><span>Neto en ${esc(meta.name)}</span><span>$${fmtMoney(b.neto)}</span></div>
+                <div class="receipt-row strong"><span>Neto estimado en ${esc(meta.name)}</span><span>$${fmtMoney(b.neto)}</span></div>
               </div>
             </div>
           </details>
@@ -2746,31 +2834,36 @@ function renderTicket(activePlan) {
     <div class="receipt-lines">
       <div class="receipt-row"><span>Precio sin ofertas</span><span>$${fmtMoney(activePlan.totalListPrice)}</span></div>
       ${activePlan.totalProductDiscount > 0 ? `<div class="receipt-row text-green"><span>Ofertas en productos</span><span>-$${fmtMoney(activePlan.totalProductDiscount)}</span></div>` : ""}
-      <div class="receipt-row"><span>Subtotal en súpers</span><span>$${fmtMoney(activePlan.totalGondola)}</span></div>
-      ${activePlan.totalReintegro > 0 ? `<div class="receipt-row text-green"><span>Ahorro tarjetas / fidelidad</span><span>-$${fmtMoney(activePlan.totalReintegro)}</span></div>` : ""}
+      <div class="receipt-row"><span>Góndola <small class="muted-inline">(lo que cobra la caja, antes de tarjeta)</small></span><span>$${fmtMoney(activePlan.totalGondola)}</span></div>
+      ${activePlan.totalReintegro > 0 ? `<div class="receipt-row text-green"><span>Reintegro / descuento tarjeta <small class="muted-inline">(puede acreditarse después)</small></span><span>-$${fmtMoney(activePlan.totalReintegro)}</span></div>` : ""}
       <div class="receipt-row"><span>${deliveryLabel}</span><span>${activePlan.shippingTotal > 0 ? `+$${fmtMoney(activePlan.shippingTotal)}` : "$0"}</span></div>
     </div>
     <div class="total-final-row">
-      <span>Pagás estimado</span>
+      <span>Neto estimado</span>
       <span class="text-green">$${fmtMoney(activePlan.totalFinal)}</span>
     </div>
-    <div class="ticket-split-row">
-      <span>💵 Pagás hoy (en cuenta)</span>
-      <strong>$${fmtMoney(activePlan.totalCashDue)}</strong>
-    </div>
-    <div class="ticket-split-row">
-      <span>💳 Mes que viene (crédito)</span>
-      <strong>$${fmtMoney(activePlan.totalCreditDue)}</strong>
-    </div>
-    ${activePlan.totalSavings > 0 ? `<div class="savings-pill">🎉 Ahorrás $${fmtMoney(activePlan.totalSavings)} en total</div>` : ""}
+    ${
+      activePlan.totalCashDue > 0
+        ? `<div class="ticket-split-row"><span>💵 Con débito / dinero en cuenta</span><strong>$${fmtMoney(activePlan.totalCashDue)}</strong></div>`
+        : ""
+    }
+    ${
+      activePlan.totalCreditDue > 0
+        ? `<div class="ticket-split-row"><span>💳 Con crédito (próximo resumen)</span><strong>$${fmtMoney(activePlan.totalCreditDue)}</strong></div>`
+        : ""
+    }
+    ${activePlan.totalSavings > 0 ? `<div class="savings-pill">🎉 Ahorrás $${fmtMoney(activePlan.totalSavings)} vs precio de lista</div>` : ""}
   `;
+
+  listEl.classList.toggle("is-overflowing", listEl.scrollHeight > listEl.clientHeight + 2);
 
   // Mobile bottom summary
   const mobBar = document.getElementById("mobileStickyBar");
   mobBar.classList.remove("hidden");
+  const nStores = activePlan.activeStores.length;
   document.getElementById("mobileStickySummary").innerHTML = `
-    <div style="font-size:0.78rem;color:var(--text-muted)">${activePlan.activeStores.length} súper(s) · ${activePlan.foundCount} ítems</div>
-    <div style="font-size:1.05rem;font-weight:800;color:var(--success)">$${fmtMoney(activePlan.totalFinal)} final</div>
+    <span class="msb-meta">${nStores} ${nStores === 1 ? "súper" : "súpers"} · ${activePlan.foundCount} ${activePlan.foundCount === 1 ? "producto" : "productos"}</span>
+    <span class="msb-total">Neto $${fmtMoney(activePlan.totalFinal)}</span>
   `;
 
   // Bloque WhatsApp siempre visible cuando haya ítems en el ticket
@@ -2780,7 +2873,7 @@ function renderTicket(activePlan) {
     waBox.classList.remove("hidden");
     waBox.innerHTML = `
       <div class="wa-actions-row">
-        <button type="button" id="copyWhatsappBtn" class="btn btn-wa-copy">📋 Copiar para WhatsApp</button>
+        <button type="button" id="copyWhatsappBtn" class="btn btn-wa-copy">📋 Copiar resumen</button>
         <a href="${esc(waHref)}" target="_blank" rel="noopener noreferrer" class="btn-wa-open" title="Abrir en WhatsApp con el mensaje armado">💬 Enviar</a>
       </div>
       <div class="wa-preview-hint">Incluye precios por ítem, qué descuento aplicar en caja y el teórico final ($${fmtMoney(activePlan.totalFinal)}).</div>
@@ -2850,12 +2943,13 @@ function buildWhatsAppSummaryText(activePlan) {
     const modeTag = stMode === "pickup"
       ? `Presencial${branchShort} · $0 envío`
       : `Envío · $${fmtMoney(b.shippingFee || 0)}`;
-    const payTag = b.paymentSide === "credit" ? "💳 Crédito mes sig." : "💵 En cuenta";
+    const payTag = b.paymentSide === "credit" ? "💳 Con crédito" : "💵 Con débito/cuenta";
     lines.push(`🏪 *${meta.name}* [${modeTag} · ${payTag}] (${b.items.length} ítems)`);
 
     if (b.promo?.pct > 0) {
       const stackLabel = b.non_stackable ? "No acumulable" : "Acumulable";
-      lines.push(`💳 *Descuento a aplicar:* ${b.promo.label} [${stackLabel}]`);
+      lines.push(`💳 *Descuento a aplicar:* ${promoPayText(b.promo)} [${stackLabel}]`);
+      if (b.promo.day_name) lines.push(`📅 _Comprá el ${b.promo.day_name}_`);
       if (b.belowMin) {
         const minP = Number(b.promo?.min_purchase_ars || 0);
         lines.push(`⚠️ _No llega al mínimo de $${fmtMoney(minP)}_ (sin descuento bancario)`);
@@ -2870,12 +2964,13 @@ function buildWhatsAppSummaryText(activePlan) {
       const dec = b.itemDecisions?.[it.row_idx];
       const volTag = it.applied_vol_label ? ` [${it.applied_vol_label}]` : "";
       const diaChk = st === "dia" ? state.diaStockCheck?.bySku?.[String(it.sku)] : null;
+      const diaLbl = diaChk ? diaBranch() : "";
       const stockTag = diaChk
         ? (diaChk.available_qty >= it.qty
-            ? " [✅ Stock 7y40]"
+            ? ` [✅ Stock en ${diaLbl}]`
             : diaChk.available_qty > 0
-              ? ` [⚠️ Stock 7y40: ${diaChk.available_qty}/${it.qty}]`
-              : " [❌ Sin stock 7y40]")
+              ? ` [⚠️ Stock en ${diaLbl}: ${diaChk.available_qty}/${it.qty}]`
+              : ` [❌ Sin stock en ${diaLbl}]`)
         : "";
       if (b.non_stackable && !b.belowMin && dec?.mode === "card_over_list") {
         const pctInt = Math.round((b.promo?.pct || 0) * 100);
@@ -2889,16 +2984,16 @@ function buildWhatsAppSummaryText(activePlan) {
       }
     }
 
-    lines.push(`Subtotal góndola: $${fmtMoney(b.subtotal)}`);
+    lines.push(`Góndola: $${fmtMoney(b.subtotal)}`);
     if (b.reintegro > 0) {
       if (b.non_stackable && b.bankRefundTicket > 0 && Math.abs(b.bankRefundTicket - b.reintegro) > 0.5) {
         lines.push(`Reintegro/dto. tarjeta (s/ lista elegible): -$${fmtMoney(b.bankRefundTicket)}`);
         lines.push(`Ahorro extra real vs góndola: -$${fmtMoney(b.reintegro)}`);
       } else {
-        lines.push(`Ahorro tarjeta / fidelidad${b.capped ? " (tope)" : ""}: -$${fmtMoney(b.reintegro)}`);
+        lines.push(`Reintegro / descuento tarjeta${b.capped ? " (tope)" : ""}: -$${fmtMoney(b.reintegro)}`);
       }
     }
-    lines.push(`*Neto teórico ${meta.name}: $${fmtMoney(b.neto)}*`);
+    lines.push(`*Neto estimado ${meta.name}: $${fmtMoney(b.neto)}*`);
     lines.push("");
   }
 
@@ -2907,46 +3002,71 @@ function buildWhatsAppSummaryText(activePlan) {
     lines.push(`Precio lista (sin ofertas): $${fmtMoney(activePlan.totalListPrice)}`);
     lines.push(`Ofertas de productos: -$${fmtMoney(activePlan.totalProductDiscount)}`);
   }
-  lines.push(`Subtotal en súpers: $${fmtMoney(activePlan.totalGondola)}`);
+  lines.push(`Góndola (lo que cobra la caja): $${fmtMoney(activePlan.totalGondola)}`);
   if (activePlan.totalReintegro > 0) {
-    lines.push(`Ahorro tarjetas / fidelidad: -$${fmtMoney(activePlan.totalReintegro)}`);
+    lines.push(`Reintegro / descuento tarjeta (puede acreditarse después): -$${fmtMoney(activePlan.totalReintegro)}`);
   }
   if (activePlan.shippingTotal > 0) {
     lines.push(`Envío (${activePlan.deliveryStoresCount} súper/s): +$${fmtMoney(activePlan.shippingTotal)}`);
   }
-  lines.push(`*TOTAL TEÓRICO FINAL: $${fmtMoney(activePlan.totalFinal)}*`);
-  if (activePlan.totalCashDue > 0 && activePlan.totalCreditDue > 0) {
-    lines.push(`💵 Hoy en cuenta: $${fmtMoney(activePlan.totalCashDue)} · 💳 Mes que viene crédito: $${fmtMoney(activePlan.totalCreditDue)}`);
-  } else if (activePlan.totalCreditDue > 0) {
-    lines.push(`💳 Todo a crédito (pagás el mes que viene): $${fmtMoney(activePlan.totalCreditDue)}`);
-  } else if (activePlan.totalCashDue > 0) {
-    lines.push(`💵 Todo dinero en cuenta (pagás hoy): $${fmtMoney(activePlan.totalCashDue)}`);
+  lines.push(`*NETO ESTIMADO: $${fmtMoney(activePlan.totalFinal)}*`);
+  if (activePlan.totalCashDue > 0) {
+    lines.push(`💵 Con débito/cuenta: $${fmtMoney(activePlan.totalCashDue)}`);
+  }
+  if (activePlan.totalCreditDue > 0) {
+    lines.push(`💳 Con crédito (próximo resumen): $${fmtMoney(activePlan.totalCreditDue)}`);
   }
   if (activePlan.totalSavings > 0) {
-    lines.push(`🎉 *Ahorro total estimado: $${fmtMoney(activePlan.totalSavings)}*`);
+    lines.push(`🎉 *Ahorro estimado vs precio de lista: $${fmtMoney(activePlan.totalSavings)}*`);
   }
 
   return lines.join("\n");
 }
 
+let modalLastFocus = null;
+
+function closeCheckoutModal() {
+  const modal = document.getElementById("checkoutModal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  document.body.classList.remove("modal-open");
+  const back = modalLastFocus && modalLastFocus.isConnected ? modalLastFocus : document.getElementById("confirmBtn");
+  modalLastFocus = null;
+  back?.focus({ preventScroll: true });
+}
+
+function focusModalStart(modal) {
+  const first = modal.querySelector(".btn-redirect, .btn-batch, [data-coto-sync]:not([disabled])") || document.getElementById("closeModalBtn");
+  first?.focus({ preventScroll: true });
+}
+
 function openCheckoutModal(confirmed) {
   const modal = document.getElementById("checkoutModal");
+  if (!modalLastFocus) modalLastFocus = document.activeElement;
   modal.classList.remove("hidden");
+  document.body.classList.add("modal-open");
 
   const modeLabel = confirmed.shipping_mode === "hybrid"
     ? "Mixto: Envío + Presencial"
     : confirmed.shipping_mode === "delivery"
       ? "Envío a domicilio"
       : "Retiro en sucursal / Presencial";
+  const todayKeyModal = detectTodayDayKey();
+  const notTodayStores = Object.values(confirmed.stores || {}).filter(
+    (so) => so?.promo?.day_key && so.promo.pct > 0 && so.promo.day_key !== todayKeyModal
+  );
+  const modalTitleEl = document.getElementById("modalTitle");
+  if (modalTitleEl) modalTitleEl.textContent = notTodayStores.length > 0 ? "Listo para armar el carrito" : "Listo para comprar";
   document.getElementById("modalMetaText").textContent =
-    `${confirmed.strategy_label} · ${modeLabel}`;
+    `${confirmed.strategy_label} · ${modeLabel}${notTodayStores.length > 0 ? " · Comprá el día de la promo para que aplique el reintegro" : ""}`;
 
   const t = confirmed.totals || {};
   document.getElementById("modalTotalsStrip").innerHTML = `
-    <div><span class="muted">Subtotal súpers</span><br><strong>$${fmtMoney(t.totalGondola)}</strong></div>
-    <div><span class="muted">Ahorro tarjetas</span><br><strong class="text-green">-$${fmtMoney(t.totalReintegro)}</strong></div>
-    <div><span class="muted">Envío</span><br><strong>${t.shippingTotal > 0 ? `$${fmtMoney(t.shippingTotal)}` : "$0"}</strong></div>
-    <div><span class="muted">Total final estimado</span><br><strong class="text-green">$${fmtMoney(t.totalFinal)}</strong></div>
+    ${t.totalProductDiscount > 0 ? `<div><span class="muted">Ofertas en productos</span><br><strong class="text-green">-$${fmtMoney(t.totalProductDiscount)}</strong></div>` : ""}
+    <div><span class="muted">Góndola</span><br><strong>$${fmtMoney(t.totalGondola)}</strong></div>
+    <div><span class="muted">Reintegro tarjeta</span><br><strong class="text-green">-$${fmtMoney(t.totalReintegro)}</strong></div>
+    <div><span class="muted">Envío</span><br><strong>${t.shippingTotal > 0 ? `+$${fmtMoney(t.shippingTotal)}` : "$0"}</strong></div>
+    <div><span class="muted">Neto estimado</span><br><strong class="text-green">$${fmtMoney(t.totalFinal)}</strong></div>
   `;
 
   const confirmedStoresEntries = Object.entries(confirmed.stores || {});
@@ -2989,6 +3109,7 @@ function openCheckoutModal(confirmed) {
       const copyPayload = items.map((it) => `${it.qty}x ${it.product_name} (EAN: ${it.ean || "N/A"} | SKU: ${it.sku})`).join("\n");
 
       let footerHtml;
+      let setupHintHtml = "";
       const batches = Array.isArray(storeObj.cart_batches) ? storeObj.cart_batches : [];
       if (storeObj.redirect_supported && batches.length > 1) {
         footerHtml = `
@@ -2999,8 +3120,8 @@ function openCheckoutModal(confirmed) {
             <div class="batches-list">
               ${batches
                 .map((b, i) => `
-                  <a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-batch" data-batch-link="${esc(st)}-${i}">
-                    <span>Paso ${i + 1}: Cargar ${b.count} producto${b.count > 1 ? "s" : ""} <strong>(x${b.qty} u. c/u)</strong> ↗</span>
+                  <a href="${esc(safeUrl(b.url))}" target="_blank" rel="noopener noreferrer" class="btn btn-batch" data-batch-link="${esc(st)}-${i}">
+                    <span>Paso ${i + 1}: Cargar ${esc(b.count)} producto${b.count > 1 ? "s" : ""} <strong>(x${esc(b.qty)} u. c/u)</strong> ↗</span>
                     <span class="batch-done-tag hidden">✓ Abierto</span>
                   </a>
                 `)
@@ -3010,7 +3131,7 @@ function openCheckoutModal(confirmed) {
         `;
       } else if (storeObj.redirect_supported && storeObj.cart_url) {
         footerHtml = `
-          <a href="${esc(storeObj.cart_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-redirect">
+          <a href="${esc(safeUrl(storeObj.cart_url))}" target="_blank" rel="noopener noreferrer" class="btn btn-redirect">
             🛒 Abrir carrito en ${esc(storeObj.store_name)} (${items.length} ítems) ↗
           </a>
           <p class="muted" style="font-size:0.76rem">Se abre en una pestaña nueva con tus productos ya cargados. Solo revisás y comprás.</p>
@@ -3036,20 +3157,31 @@ function openCheckoutModal(confirmed) {
                   🧺 Ver mi carrito / Validar
                 </button>
               </div>
-              <div id="cotoSyncStatus" class="coto-sync-status hidden"></div>
-              <div id="cotoExtraInfo" class="coto-sync-status hidden" style="text-align:left;font-size:0.8rem"></div>
-              <a href="${esc(cotoCartUrl)}" id="cotoOpenLink" target="_blank" rel="noopener noreferrer" class="btn btn-outline-link">
+              <div id="cotoSyncStatus" class="coto-sync-status hidden" role="status" aria-live="polite"></div>
+              <div id="cotoResyncBox" class="hidden">
+                <button type="button" class="btn btn-outline btn-xs" data-coto-resync>Volver a cargar (vacía el carrito primero)</button>
+              </div>
+              <div id="cotoExtraInfo" class="coto-sync-status hidden" role="status" aria-live="polite" style="text-align:left;font-size:0.8rem"></div>
+              <a href="${esc(safeUrl(cotoCartUrl))}" id="cotoOpenLink" target="_blank" rel="noopener noreferrer" class="btn btn-outline-link">
                 Abrir mi carrito en Coto Digital ↗
               </a>
             </div>
             <button type="button" class="btn btn-secondary" data-copy-store="${esc(st)}">📋 Copiar lista (${items.length} ítems)</button>
           `
           : `
-            <div class="note-box">
-              <strong>Carga automática en Coto disponible:</strong> Agregá <code>COTO_USER</code> y <code>COTO_PASS</code> en el archivo <code>.env</code> de la carpeta (usando <code>.env.example</code> como guía) y recargá la página para habilitar el botón 1-clic. Mientras tanto, usá los links de arriba o copiá la lista.
+            <div class="checkout-actions-row">
+              <button type="button" class="btn btn-secondary" data-copy-store="${esc(st)}">📋 Copiar lista (${items.length} ítems)</button>
+              <a class="btn btn-outline btn-xs" href="${esc(safeUrl(cotoCartUrl))}" target="_blank" rel="noopener noreferrer">Abrir Coto Digital ↗</a>
             </div>
-            <button type="button" class="btn btn-secondary" data-copy-store="${esc(st)}">📋 Copiar lista (${items.length} ítems)</button>
           `;
+        if (!cotoConfigured) {
+          setupHintHtml = `
+            <details class="setup-hint">
+              <summary>⚙️ ¿Querés que se cargue solo en tu cuenta de Coto?</summary>
+              <p>Agregá <code>COTO_USER</code> y <code>COTO_PASS</code> en el archivo <code>.env</code> de la carpeta (usando <code>.env.example</code> como guía) y recargá la página para habilitar el botón 1-clic. Mientras tanto, usá los links de cada producto o copiá la lista.</p>
+            </details>
+          `;
+        }
       } else {
         footerHtml = `
           <div class="note-box">
@@ -3068,13 +3200,20 @@ function openCheckoutModal(confirmed) {
         <div class="checkout-store-card">
           <div class="checkout-store-head">
             <h3>${esc(storeObj.store_name)} ${stChannelBadge}</h3>
-            <strong>$${fmtMoney(storeObj.neto)} neto</strong>
+            <div class="checkout-store-total">
+              <strong>Total en ${esc(storeObj.store_name)}: $${fmtMoney(Number(storeObj.neto || 0) + Number(storeObj.shippingFee || 0))}</strong>
+              ${storeObj.shippingFee > 0 ? `<span class="muted">incluye envío $${fmtMoney(storeObj.shippingFee)}</span>` : ""}
+            </div>
           </div>
+          ${storeDayLineHtml(storeObj)}
 
           <div class="pay-reminder">
-            💳 <strong>Cómo pagar:</strong> ${esc(storeObj.promo?.label || "Cualquier medio de pago")}
+            💳 <strong>Cómo pagar:</strong> ${esc(promoPayText(storeObj.promo))}
           </div>
 
+          ${footerHtml}
+
+          ${storeObj.redirect_supported ? `<details class="checkout-items-details"><summary>Ver los ${items.length} productos</summary>` : ""}
           <ul class="checkout-items-list">
             ${items
               .map((it) => {
@@ -3084,16 +3223,16 @@ function openCheckoutModal(confirmed) {
                   <li class="checkout-item-row ${isChecked ? "checked" : ""}">
                     <label class="checkout-item-left">
                       ${!storeObj.redirect_supported ? `<input type="checkbox" data-check-item="${esc(checkKey)}" ${isChecked ? "checked" : ""}>` : ""}
-                      <span><strong>${it.qty}x</strong> ${esc(it.product_name)} · <strong>$${fmtMoney(it.subtotal)}</strong></span>
+                      <span><strong>${esc(it.qty)}x</strong> ${esc(it.product_name)} · <strong>$${fmtMoney(it.subtotal)}</strong></span>
                     </label>
-                    ${it.url ? `<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" class="btn-xs">Abrir ↗</a>` : ""}
+                    ${it.url ? `<a href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener noreferrer" class="link-xs">Abrir ↗</a>` : ""}
                   </li>
                 `;
               })
               .join("")}
           </ul>
-
-          ${footerHtml}
+          ${storeObj.redirect_supported ? "</details>" : ""}
+          ${setupHintHtml}
           <textarea class="hidden" id="copyPayload_${esc(st)}">${esc(copyPayload)}</textarea>
         </div>
       `;
@@ -3103,12 +3242,8 @@ function openCheckoutModal(confirmed) {
   grid.querySelectorAll("[data-copy-store]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const txt = document.getElementById(`copyPayload_${btn.dataset.copyStore}`)?.value || "";
-      try {
-        await navigator.clipboard.writeText(txt);
-        showToast("Lista copiada al portapapeles.");
-      } catch {
-        showToast("No se pudo copiar.");
-      }
+      const ok = await copyTextWithFallback(txt);
+      showToast(ok ? "Lista copiada al portapapeles." : "No se pudo copiar.");
     });
   });
 
@@ -3128,14 +3263,20 @@ function openCheckoutModal(confirmed) {
 
   const cotoSyncBtn = grid.querySelector("[data-coto-sync]");
   if (cotoSyncBtn) {
-    cotoSyncBtn.addEventListener("click", async () => {
+    const cotoPrevLabel = cotoSyncBtn.textContent;
+    const runCotoSync = async (forceClearFirst = false) => {
       const cotoItems = confirmed.stores?.coto?.items || [];
-      const clearFirst = Boolean(document.getElementById("cotoClearFirst")?.checked);
+      const clearFirst = forceClearFirst || Boolean(document.getElementById("cotoClearFirst")?.checked);
       const statusBox = document.getElementById("cotoSyncStatus");
       const openLink = document.getElementById("cotoOpenLink");
+      const resyncBox = document.getElementById("cotoResyncBox");
+      const resyncBtn = grid.querySelector("[data-coto-resync]");
+      let data = null;
 
       cotoSyncBtn.disabled = true;
-      const prevLabel = cotoSyncBtn.textContent;
+      if (resyncBtn) resyncBtn.disabled = true;
+      delete cotoSyncBtn.dataset.synced;
+      const prevLabel = cotoPrevLabel;
       cotoSyncBtn.textContent = "⏳ Autenticando y cargando carrito en Coto...";
       if (statusBox) {
         statusBox.className = "coto-sync-status";
@@ -3149,21 +3290,22 @@ function openCheckoutModal(confirmed) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ items: cotoItems, clearFirst }),
         });
-        const data = await resp.json();
+        data = await resp.json().catch(() => ({ error: `Respuesta inválida del servidor (HTTP ${resp.status})` }));
         if (!resp.ok) {
           throw new Error(data.error || `Error HTTP ${resp.status}`);
         }
+        if (data.ok || data.added_count > 0) cotoSyncBtn.dataset.synced = "1";
         if (data.ok) {
           statusBox.className = "coto-sync-status ok";
-          statusBox.innerHTML = `✅ <strong>¡Listo! Se cargaron ${data.added_count}/${data.total_items} productos</strong> en tu cuenta de Coto${data.cleared ? " (carrito previo vaciado)" : ""}. Abrí el carrito abajo (si ya tenías Coto abierto, presioná F5).`;
+          statusBox.innerHTML = `✅ <strong>¡Listo! Se cargaron ${esc(data.added_count)}/${esc(data.total_items)} productos</strong> en tu cuenta de Coto${data.cleared ? " (carrito previo vaciado)" : ""}. Abrí el carrito abajo (si ya tenías Coto abierto, presioná F5).`;
           if (openLink) openLink.classList.add("btn-redirect");
           showToast(`¡Carrito de Coto cargado (${data.added_count} ítems)!`);
         } else if (data.added_count > 0) {
           statusBox.className = "coto-sync-status warn";
           const failedList = (data.failed || [])
-            .map((f) => `<li><strong>${esc(f.name)}</strong> (x${f.qty}): ${esc(f.reason)}</li>`)
+            .map((f) => `<li><strong>${esc(f.name)}</strong> (x${esc(f.qty)}): ${esc(f.reason)}</li>`)
             .join("");
-          statusBox.innerHTML = `⚠️ <strong>Cargados ${data.added_count}/${data.total_items} productos</strong> en tu cuenta de Coto. Sin stock suficiente en tu sucursal:<ul style="margin:6px 0 4px 16px;padding:0">${failedList}</ul><span>Abrí tu carrito abajo (F5 si ya tenías la pestaña abierta).</span>`;
+          statusBox.innerHTML = `⚠️ <strong>Cargados ${esc(data.added_count)}/${esc(data.total_items)} productos</strong> en tu cuenta de Coto. Sin stock suficiente en tu sucursal:<ul style="margin:6px 0 4px 16px;padding:0">${failedList}</ul><span>Abrí tu carrito abajo (F5 si ya tenías la pestaña abierta).</span>`;
           if (openLink) openLink.classList.add("btn-redirect");
           showToast(`Cargados ${data.added_count}/${data.total_items} en Coto (${data.failed_count} sin stock).`);
         } else {
@@ -3177,10 +3319,20 @@ function openCheckoutModal(confirmed) {
           statusBox.textContent = `❌ ${err.message}`;
         }
       } finally {
-        cotoSyncBtn.disabled = false;
-        cotoSyncBtn.textContent = prevLabel;
+        if (resyncBtn) resyncBtn.disabled = false;
+        if (cotoSyncBtn.dataset.synced === "1") {
+          // Ya se cargó en la cuenta real: no re-armar el botón (evita cargar dos veces).
+          cotoSyncBtn.disabled = true;
+          cotoSyncBtn.textContent = `✓ Cargado en Coto (${data?.added_count ?? 0}/${data?.total_items ?? cotoItems.length})`;
+          resyncBox?.classList.remove("hidden");
+        } else {
+          cotoSyncBtn.disabled = false;
+          cotoSyncBtn.textContent = prevLabel;
+        }
       }
-    });
+    };
+    cotoSyncBtn.addEventListener("click", () => runCotoSync(false));
+    grid.querySelector("[data-coto-resync]")?.addEventListener("click", () => runCotoSync(true));
   }
 
   const cotoSlotsBtn = grid.querySelector("[data-coto-slots]");
@@ -3206,7 +3358,7 @@ function openCheckoutModal(confirmed) {
             const bands = d.bands
               .map((b) =>
                 b.available
-                  ? `<span style="color:var(--ok,#1a8f4c);font-weight:600">🟢 ${esc(b.band)} (${b.quota})</span>`
+                  ? `<span style="color:var(--ok,#1a8f4c);font-weight:600">🟢 ${esc(b.band)} (${esc(b.quota)})</span>`
                   : `<span class="muted">🔴 ${esc(b.band)}</span>`
               )
               .join(" · ");
@@ -3242,17 +3394,21 @@ function openCheckoutModal(confirmed) {
         infoBox.classList.remove("hidden");
       }
       try {
-        const resp = await fetch("/api/coto/validate", { method: "POST" });
+        const resp = await fetch("/api/coto/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
         const cart = data.cart || {};
         const listHtml = (cart.items || [])
           .slice(0, 12)
-          .map((it) => `<li>${it.quantity}x ${esc(it.name)} — <strong>$${fmtMoney(it.amount)}</strong></li>`)
+          .map((it) => `<li>${esc(it.quantity)}x ${esc(it.name)} — <strong>$${fmtMoney(it.amount)}</strong></li>`)
           .join("");
         if (infoBox) {
           infoBox.className = `coto-sync-status ${data.ok ? "ok" : "warn"}`;
-          infoBox.innerHTML = `${data.ok ? "✅" : "⚠️"} <strong>${esc(data.message || "Carrito leído")}</strong> · <strong>${cart.total_items || 0} ítems ($${fmtMoney(cart.total_amount || 0)})</strong>${listHtml ? `<ul style="margin:6px 0 0 16px;padding:0">${listHtml}</ul>` : ""}`;
+          infoBox.innerHTML = `${data.ok ? "✅" : "⚠️"} <strong>${esc(data.message || "Carrito leído")}</strong> · <strong>${esc(cart.total_items || 0)} ítems ($${fmtMoney(cart.total_amount || 0)})</strong>${listHtml ? `<ul style="margin:6px 0 0 16px;padding:0">${listHtml}</ul>` : ""}`;
         }
       } catch (err) {
         if (infoBox) {
@@ -3265,40 +3421,394 @@ function openCheckoutModal(confirmed) {
       }
     });
   }
+
+  focusModalStart(modal);
+}
+
+// ───────────── Perfil del usuario (onboarding progresivo) ─────────────
+// Mismo flujo que el CLI ('onboarding set|confirm|skip'): POST /api/onboarding con la lógica compartida del servidor.
+const PROFILE_STORES = [
+  ["coto", "Coto"],
+  ["carrefour", "Carrefour"],
+  ["dia", "Día"],
+  ["masonline", "MásOnline / ChangoMás"],
+  ["disco", "Disco"],
+];
+const PROFILE_WHOLESALE = [
+  ["vital", "Vital"],
+  ["nini", "Nini"],
+  ["maxiconsumo", "Maxiconsumo"],
+];
+const PROFILE_MEMBERSHIPS = [
+  ["comunidad coto", "Comunidad Coto"],
+  ["mi carrefour", "Mi Carrefour"],
+  ["club dia", "Club Día"],
+  ["masclub", "MásClub"],
+];
+
+function profileCheckboxes(name, options) {
+  return options
+    .map(([val, label]) => `<label class="pf-check"><input type="checkbox" name="${esc(name)}" value="${esc(val)}"> ${esc(label)}</label>`)
+    .join("");
+}
+
+function profileFieldsHtml(id) {
+  switch (id) {
+    case "ubicacion":
+      return `<label class="pf-field"><span>Ciudad o barrio</span><input name="ciudad" autocomplete="address-level2" placeholder="ej. Palermo" maxlength="80"></label>
+        <label class="pf-field"><span>Provincia</span><input name="provincia" autocomplete="address-level1" placeholder="ej. Buenos Aires" maxlength="80"></label>
+        <label class="pf-field"><span>Código postal</span><input name="cp" autocomplete="postal-code" inputmode="numeric" placeholder="ej. 1425" maxlength="8"></label>`;
+    case "supermercados":
+      return `<div class="pf-row"><span class="pf-label">Compro en</span>${profileCheckboxes("usa", PROFILE_STORES)}</div>
+        <div class="pf-row"><span class="pf-label">Voy al local</span>${profileCheckboxes("presencial", PROFILE_STORES)}</div>
+        <div class="pf-row"><span class="pf-label">Pido envío</span>${profileCheckboxes("envio", PROFILE_STORES)}</div>
+        <div class="pf-row"><span class="pf-label">Mayoristas</span>${profileCheckboxes("mayoristas", PROFILE_WHOLESALE)}</div>`;
+    case "medios_pago":
+      return `<label class="pf-field pf-wide"><span>Bancos, tarjetas y billeteras</span><input name="lista" placeholder="ej. Galicia Visa Crédito, Mercado Pago, MODO, Cuenta DNI" maxlength="300"></label>`;
+    case "membresias":
+      return `<div class="pf-row">${profileCheckboxes("membresias", PROFILE_MEMBERSHIPS)}</div>
+        <label class="pf-field"><span>Otra (opcional)</span><input name="otras" maxlength="80"></label>`;
+    case "promos":
+      return `<p class="muted pf-note">Podés limpiar los reintegros de ejemplo ahora (el Neto queda igual a la Góndola). Después podés cargar tus promos reales desde el chat con tu asistente.</p>`;
+    case "hogar":
+      return `<label class="pf-field"><span>Personas en casa</span><input name="personas" type="number" min="1" max="20" inputmode="numeric"></label>
+        <label class="pf-field"><span>Frecuencia de la compra grande</span><select name="frecuencia"><option value="">Elegí…</option><option>semanal</option><option>quincenal</option><option>mensual</option></select></label>
+        <label class="pf-field"><span>Días cómodos</span><input name="dias" placeholder="ej. sábado, domingo" maxlength="80"></label>`;
+    case "dieta":
+      return `<label class="pf-field pf-wide"><span>Restricciones (vacío = ninguna)</span><input name="lista" placeholder="ej. sin TACC, sin lactosa" maxlength="200"></label>`;
+    case "umbrales":
+      return `<label class="pf-field"><span>Ahorro que no vale la pena ($)</span><input name="marginal" type="number" min="0" inputmode="numeric"></label>
+        <label class="pf-field"><span>Desde cuánto dividir la compra ($)</span><input name="significativo" type="number" min="0" inputmode="numeric"></label>
+        <label class="pf-field"><span>Costo de envío habitual ($)</span><input name="envio" type="number" min="0" inputmode="numeric"></label>`;
+    case "gmail":
+      return `<label class="pf-field pf-wide"><span>Cuenta de Gmail</span><input name="cuenta" type="email" autocomplete="email" placeholder="tu_cuenta@gmail.com" maxlength="120"></label>`;
+    default:
+      return "";
+  }
+}
+
+/** Arma el `data` de /api/onboarding con los mismos nombres que los flags del CLI. */
+function profileFormData(id, form) {
+  const val = (n) => (form.elements[n]?.value || "").trim();
+  const checked = (n) => [...form.querySelectorAll(`input[name="${n}"]:checked`)].map((i) => i.value);
+  switch (id) {
+    case "supermercados": {
+      const data = { usa: checked("usa").join(",") };
+      if (checked("presencial").length) data.presencial = checked("presencial").join(",");
+      if (checked("envio").length) data.envio = checked("envio").join(",");
+      data.mayoristas = checked("mayoristas").join(",") || "ninguno";
+      return data;
+    }
+    case "membresias": {
+      const list = [...checked("membresias"), val("otras")].filter(Boolean);
+      return { lista: list.length ? list.join(", ") : "ninguna" };
+    }
+    case "promos":
+      return { limpiarEjemplos: true };
+    case "dieta":
+      return { lista: val("lista") || "ninguna" };
+    default: {
+      const data = {};
+      for (const el of form.elements) {
+        if (el.name && el.value.trim() !== "") data[el.name] = el.value.trim();
+      }
+      return data;
+    }
+  }
+}
+
+function profileRenderKey(flash) {
+  return `${JSON.stringify(state.raw?.onboarding || null)}|${flash || ""}|${Boolean(state.profileOpen)}`;
+}
+
+function renderProfileBanner() {
+  const box = document.getElementById("profileBanner");
+  if (!box) return;
+  const ob = state.raw?.onboarding;
+  const flash = state.profileFlash;
+  // No re-renderizar los formularios si nada cambió: así no se borra lo que el usuario está escribiendo.
+  if (profileRenderKey(flash) === state.profileRenderKey) return;
+  state.profileFlash = null;
+  state.profileRenderKey = profileRenderKey(null);
+  const hasList = Boolean(state.raw?.lista_actual?.length) || Boolean(document.getElementById("listTextarea")?.value.trim());
+  const requoteHtml = flash && hasList && ["ubicacion", "supermercados", "medios_pago"].includes(state.profileFlashSection)
+    ? ` <button type="button" class="btn btn-primary btn-xs" data-pf-requote>Volver a cotizar</button>`
+    : "";
+  const flashHtml = flash ? `<p class="pf-flash" role="status" tabindex="-1">${esc(flash)}${requoteHtml}</p>` : "";
+  if (!ob || ob.complete) {
+    box.innerHTML = flash ? `${flashHtml}<p class="pf-headline">🎉 Perfil completo.</p>` : "";
+    box.classList.toggle("hidden", !flash);
+    box.classList.remove("pf-warn");
+    return;
+  }
+  const pending = (ob.sections || []).filter((s) => s.status === "pending");
+  const blocking = pending.filter((s) => s.blocking);
+  const ordered = [...blocking, ...pending.filter((s) => !s.blocking)];
+  const headline = blocking.length
+    ? `<p class="pf-headline"><strong>⚠️ Estás viendo datos de ejemplo</strong> <span class="pf-progress">${esc(ob.progress)}</span></p>
+       <p class="muted pf-missing">Faltan: ${blocking.map((s) => esc(s.title)).join(" · ")}</p>`
+    : `<p class="pf-headline"><strong>🧭 Perfil casi listo</strong> <span class="pf-progress">${esc(ob.progress)}</span></p>
+       <p class="muted pf-missing">Opcional: ${pending.map((s) => esc(s.title)).join(" · ")}</p>`;
+  const open = Boolean(state.profileOpen);
+  const sectionsHtml = ordered
+    .map(
+      (s) => `<form class="pf-section${s.blocking ? " pf-blocking" : ""}" data-section="${esc(s.id)}">
+        <div class="pf-head"><strong>${esc(s.title)}</strong>${s.blocking ? ' <span class="pf-tag">antes de cotizar</span>' : ""}</div>
+        <p class="pf-question">${esc(s.question)}</p>
+        <p class="muted pf-current" title="${esc(s.current_value)}">Ejemplo actual: ${esc(s.current_value)}</p>
+        <div class="pf-fields">${profileFieldsHtml(s.id)}</div>
+        <div class="pf-actions">
+          <button type="submit" class="btn btn-primary btn-xs" data-action="set">${s.id === "promos" ? "Limpiar promos de ejemplo" : "Guardar"}</button>
+          ${/^(sin datos|no configurado)$/.test(s.current_value) ? "" : '<button type="button" class="btn btn-outline btn-xs" data-action="confirm">El valor actual está bien</button>'}
+          <button type="button" class="btn btn-outline btn-xs" data-action="skip">Prefiero no decir</button>
+          <span class="pf-status status-text" aria-live="polite"></span>
+        </div>
+      </form>`
+    )
+    .join("");
+  box.innerHTML = `<div class="pf-banner-row">
+      <div class="pf-banner-text">${headline}</div>
+      <button type="button" class="btn ${blocking.length ? "btn-primary" : "btn-outline"} btn-xs" id="profileToggleBtn">${open ? "Cerrar" : "Completar perfil"}</button>
+    </div>
+    ${flashHtml}
+    <div class="pf-sections${open ? "" : " hidden"}">${sectionsHtml}</div>`;
+  box.classList.remove("hidden");
+  box.classList.toggle("pf-warn", blocking.length > 0);
+  box.classList.toggle("pf-open", open);
+}
+
+/** Validación mínima antes de guardar (solo "Guardar"; confirmar/omitir no llevan datos). */
+function profileValidationError(id, form) {
+  const val = (n) => (form.elements[n]?.value || "").trim();
+  if (id === "ubicacion" && !val("cp")) return "Falta el código postal.";
+  if (id === "supermercados" && form.querySelectorAll('input[name="usa"]:checked').length === 0) {
+    return "Marcá al menos un súper en \"Compro en\".";
+  }
+  if (id === "medios_pago" && !val("lista")) return "Escribí al menos un banco, tarjeta o billetera.";
+  return "";
+}
+
+async function submitProfileSection(form, action) {
+  const id = form.dataset.section;
+  const status = form.querySelector(".pf-status");
+  const buttons = form.querySelectorAll("button");
+  const body = { section: id, action };
+  if (action === "set") {
+    const invalid = profileValidationError(id, form);
+    if (invalid) {
+      status.textContent = `⚠️ ${invalid}`;
+      return;
+    }
+    body.data = profileFormData(id, form);
+  }
+  buttons.forEach((b) => (b.disabled = true));
+  status.textContent = "Guardando...";
+  try {
+    const resp = await fetch("/api/onboarding", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.error || `Error ${resp.status}`);
+    const r = data.result || {};
+    const notes = [...(r.warnings || []), ...(r.missing || []).map((m) => m.question)];
+    state.raw = data.state;
+    state.profileFlashSection = id;
+    state.profileFlash = r.status === "pending"
+      ? `📝 Guardado parcial: ${notes.join(" ")}`
+      : `✅ Guardado: ${r.summary || ""}${notes.length ? ` · ${notes.join(" ")}` : ""}${["ubicacion", "supermercados", "medios_pago"].includes(id) ? " · Volvé a cotizar para aplicarlo." : ""}`;
+    renderAll();
+    const flashEl = document.querySelector("#profileBanner .pf-flash");
+    if (flashEl) {
+      flashEl.focus({ preventScroll: true });
+      document.getElementById("profileBanner")?.scrollIntoView({ block: "nearest" });
+    }
+  } catch (err) {
+    status.textContent = `❌ ${err.message}`;
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+
+function initProfileBanner() {
+  const box = document.getElementById("profileBanner");
+  if (!box) return;
+  box.addEventListener("click", (e) => {
+    if (e.target.closest("[data-pf-requote]")) {
+      runCompareFromEditor();
+      return;
+    }
+    const toggle = e.target.closest("#profileToggleBtn");
+    if (toggle) {
+      state.profileOpen = !state.profileOpen;
+      renderProfileBanner();
+      return;
+    }
+    const btn = e.target.closest("button[data-action]");
+    if (btn && btn.type === "button") {
+      submitProfileSection(btn.closest("form"), btn.dataset.action);
+    }
+  });
+  box.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitProfileSection(e.target, "set");
+  });
+}
+
+// Al reemplazar innerHTML el foco cae a <body>: lo devolvemos al control equivalente re-renderizado.
+const FOCUS_KEY_ATTRS = [
+  "data-qty-delta",
+  "data-row",
+  "data-pick-row",
+  "data-pick-store",
+  "data-bestdays-tab",
+  "data-select-day",
+  "data-select-paymode",
+  "data-select-shipmode",
+  "data-scenario-id",
+  "data-store-promo",
+  "data-store-mode",
+  "data-mode-val",
+  "data-store-pay",
+  "data-pay-val",
+  "data-plan",
+  "data-switch-ship",
+];
+
+function focusSelectorOf(el) {
+  if (!el || el === document.body || typeof CSS === "undefined") return null;
+  const parts = FOCUS_KEY_ATTRS.filter((a) => el.hasAttribute(a)).map((a) => `[${a}="${CSS.escape(el.getAttribute(a))}"]`);
+  if (parts.length > 0) return `${el.tagName.toLowerCase()}${parts.join("")}`;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  return null;
+}
+
+function preserveFocus(render) {
+  const prev = typeof document !== "undefined" ? document.activeElement : null;
+  const selector = focusSelectorOf(prev);
+  render();
+  if (!selector || (prev && prev.isConnected && document.activeElement === prev)) return;
+  const target = document.querySelector(selector);
+  if (target && target !== document.activeElement) target.focus({ preventScroll: true });
 }
 
 function renderAll() {
+  preserveFocus(renderAllInner);
+}
+
+function renderAllInner() {
+  renderProfileBanner();
+  renderEditorStoresText();
   const cityEl = document.getElementById("cityBadge");
+  const sections = state.raw?.onboarding?.sections || [];
   if (cityEl) {
-    cityEl.textContent = state.raw?.medios_pago?.location?.city || "Argentina";
+    const city = state.raw?.medios_pago?.location?.city || "Argentina";
+    const ubicacionPending = sections.some((s) => s.id === "ubicacion" && s.status === "pending");
+    // Regla 0.2: un valor de ejemplo nunca se presenta como del usuario.
+    cityEl.textContent = ubicacionPending ? `${city} · ejemplo` : city;
+    cityEl.classList.toggle("badge-example", ubicacionPending);
+    cityEl.title = ubicacionPending ? "Ubicación de ejemplo: completá tu perfil" : "Tu ubicación (editable desde el perfil)";
   }
   const comp = state.raw?.comparison;
   const empty = document.getElementById("emptyState");
   const dash = document.getElementById("dashboardContent");
+  const updatedEl = document.getElementById("lastUpdatedText");
 
-  if (!comp || !comp.rows || comp.rows.length === 0) {
-    empty.classList.remove("hidden");
+  if (state.loadError) {
+    empty.classList.add("hidden");
     dash.classList.add("hidden");
-    document.getElementById("mobileStickyBar").classList.add("hidden");
-    document.getElementById("lastUpdatedText").textContent = "Sin cotización reciente";
+    updatedEl.textContent = "No se pudo cargar la cotización";
     return;
   }
 
+  if (!comp || !comp.rows || comp.rows.length === 0) {
+    document.body.classList.add("no-quote");
+    empty.classList.remove("hidden");
+    dash.classList.add("hidden");
+    document.getElementById("mobileStickyBar").classList.add("hidden");
+    updatedEl.textContent = "Sin cotización reciente";
+    updatedEl.classList.remove("stale");
+    renderEmptySteps(sections);
+    return;
+  }
+
+  document.body.classList.remove("no-quote");
   empty.classList.add("hidden");
   dash.classList.remove("hidden");
-  document.getElementById("lastUpdatedText").textContent =
-    `Actualizado: ${comp.timestamp_utc} · ${comp.items_count} productos`;
+  renderQuoteAge(updatedEl, comp);
 
   const plans = computeBestPlans();
-  renderHeroAndPlans(plans);
-  renderBestDaysPanel(plans.active);
+  const shippingComparison = plans.active ? computeShippingComparison() : [];
+  renderHeroAndPlans(plans, shippingComparison);
+  renderBestDaysPanel(plans.active, shippingComparison);
   renderProducts(plans.active);
   renderTicket(plans.active);
+  const srTotal = document.getElementById("srTotal");
+  if (srTotal && plans.active) {
+    const names = plans.active.activeStores.map(shortStoreName).join(" y ");
+    srTotal.textContent = `${names}, neto estimado $${fmtMoney(plans.active.totalFinal)}`;
+  }
+}
+
+function parseQuoteTimestamp(ts) {
+  if (!ts) return null;
+  const d = new Date(String(ts).replace(" UTC", "Z").replace(" ", "T"));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function renderQuoteAge(el, comp) {
+  const d = parseQuoteTimestamp(comp.timestamp_utc);
+  const count = `${comp.items_count} ${Number(comp.items_count) === 1 ? "producto" : "productos"}`;
+  if (!d) {
+    el.textContent = `Precios cotizados · ${count}`;
+    el.removeAttribute("title");
+    el.classList.remove("stale");
+    return;
+  }
+  const diffSec = Math.round((d.getTime() - Date.now()) / 1000);
+  const abs = Math.abs(diffSec);
+  const rtf = new Intl.RelativeTimeFormat("es-AR", { numeric: "auto" });
+  const rel = abs < 3600
+    ? rtf.format(Math.round(diffSec / 60), "minute")
+    : abs < 86400
+      ? rtf.format(Math.round(diffSec / 3600), "hour")
+      : rtf.format(Math.round(diffSec / 86400), "day");
+  const stale = abs > 86400;
+  el.textContent = `Precios de ${rel} · ${count}${stale ? " — volvé a cotizar" : ""}`;
+  el.title = `Cotizado el ${new Intl.DateTimeFormat("es-AR", {
+    dateStyle: "full",
+    timeStyle: "short",
+    timeZone: "America/Argentina/Buenos_Aires",
+  }).format(d)}`;
+  el.classList.toggle("stale", stale);
+}
+
+function renderEmptySteps(sections) {
+  const profileDone = !sections.some((s) => s.status === "pending" && s.blocking);
+  const step1 = document.getElementById("emptyStep1");
+  const profileBtn = document.getElementById("emptyProfileBtn");
+  const editBtn = document.getElementById("emptyEditBtn");
+  step1?.classList.toggle("step-done", profileDone);
+  profileBtn?.classList.toggle("hidden", profileDone);
+  profileBtn?.classList.toggle("btn-primary", !profileDone);
+  profileBtn?.classList.toggle("btn-outline", profileDone);
+  editBtn?.classList.toggle("btn-primary", profileDone);
+  editBtn?.classList.toggle("btn-outline", !profileDone);
+}
+
+function openProfileBanner() {
+  state.profileOpen = true;
+  renderProfileBanner();
+  const box = document.getElementById("profileBanner");
+  box?.scrollIntoView({ block: "start" });
+  box?.querySelector("form input, form select")?.focus({ preventScroll: true });
 }
 
 async function fetchState() {
   const resp = await fetch("/api/state");
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   state.raw = await resp.json();
+  state.loadError = false;
   const textarea = document.getElementById("listTextarea");
   if (state.raw?.lista_actual?.length > 0 && !textarea.value.trim()) {
     textarea.value = state.raw.lista_actual.join("\n");
@@ -3320,10 +3830,14 @@ async function runCompareFromEditor() {
     return;
   }
   const includeVital = Boolean(document.getElementById("includeVitalCheckbox")?.checked);
-  const targetStores = includeVital ? [...DEFAULT_STORES, "vital"] : DEFAULT_STORES;
+  // Solo los súpers que el usuario declaró usar (onboarding: store_channel_preferences.<st>.enabled).
+  const baseStores = getEnabledStoreKeys();
+  const targetStores = includeVital ? [...baseStores, "vital"] : baseStores;
+  const section = document.getElementById("listEditorSection");
   btn.disabled = true;
+  section?.setAttribute("aria-busy", "true");
   btn.textContent = `⏳ Buscando precios en ${targetStores.length} tiendas...`;
-  status.textContent = "Consultando catálogos en vivo...";
+  status.textContent = "Consultando catálogos en vivo (puede tardar ~1 min)…";
   try {
     const resp = await fetch("/api/compare", {
       method: "POST",
@@ -3336,7 +3850,7 @@ async function runCompareFromEditor() {
     state.qtyOverrides = {};
     state.customSelections = {};
     state.planMode = "auto_best";
-    document.getElementById("listEditorSection").classList.add("hidden");
+    setEditorOpen(false);
     status.textContent = "";
     showToast("¡Precios e imágenes actualizados!");
     renderAll();
@@ -3344,6 +3858,7 @@ async function runCompareFromEditor() {
     status.textContent = `Error: ${err.message}`;
   } finally {
     btn.disabled = false;
+    section?.removeAttribute("aria-busy");
     btn.textContent = "🔍 Cotizar en vivo";
   }
 }
@@ -3355,8 +3870,15 @@ async function confirmAndOpenModal() {
     return;
   }
   const btn = document.getElementById("confirmBtn");
+  const mobileBtn = document.getElementById("mobileConfirmBtn");
+  if (btn.disabled) return;
+  modalLastFocus = document.activeElement;
   btn.disabled = true;
   btn.textContent = "⏳ Preparando carrito...";
+  if (mobileBtn) {
+    mobileBtn.disabled = true;
+    mobileBtn.textContent = "⏳ Preparando…";
+  }
   const confirmedModes = active.activeStores.map((st) => active.byStore[st]?.shippingMode || getStoreShippingMode(st));
   const hasDelivery = confirmedModes.includes("delivery");
   const hasPickup = confirmedModes.includes("pickup");
@@ -3391,7 +3913,11 @@ async function confirmAndOpenModal() {
     showToast(`Error: ${err.message}`);
   } finally {
     btn.disabled = false;
-    btn.textContent = "✅ Confirmar y Abrir Carrito →";
+    btn.textContent = "✅ Confirmar y ver cómo comprar";
+    if (mobileBtn) {
+      mobileBtn.disabled = false;
+      mobileBtn.textContent = "Comprar →";
+    }
   }
 }
 
@@ -3399,6 +3925,7 @@ function syncSegmented(selector, activeVal) {
   document.querySelectorAll(`${selector} .seg-btn`).forEach((b) => {
     const val = b.dataset.mode || b.dataset.variant || b.dataset.pay;
     b.classList.toggle("active", val === activeVal);
+    b.setAttribute("aria-pressed", String(val === activeVal));
   });
 }
 
@@ -3407,10 +3934,58 @@ function updateThemeButton() {
   const btn = document.getElementById("themeToggleBtn");
   btn.textContent = isDark ? "☀️" : "🌙";
   btn.title = isDark ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
+  btn.setAttribute("aria-label", btn.title);
+}
+
+function getEnabledStoreKeys() {
+  const storePrefs = state.raw?.medios_pago?.store_channel_preferences || {};
+  const userStores = DEFAULT_STORES.filter((s) => storePrefs[s]?.enabled !== false);
+  return userStores.length > 0 ? userStores : DEFAULT_STORES;
+}
+
+function joinHumanList(names) {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}`;
+}
+
+function renderEditorStoresText() {
+  const el = document.getElementById("editorStoresText");
+  if (!el) return;
+  const meta = state.raw?.store_meta || {};
+  const names = getEnabledStoreKeys().map((st) => String(meta[st]?.name || st).split(" / ")[0]);
+  el.textContent = names.length > 0 ? joinHumanList(names) : "tus súpers";
+}
+
+function setEditorOpen(open) {
+  const section = document.getElementById("listEditorSection");
+  const toggle = document.getElementById("toggleEditorBtn");
+  section.classList.toggle("hidden", !open);
+  toggle?.setAttribute("aria-expanded", String(open));
+}
+
+function openListEditor() {
+  setEditorOpen(true);
+  const section = document.getElementById("listEditorSection");
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  section.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  const ta = document.getElementById("listTextarea");
+  if (ta) {
+    ta.focus({ preventScroll: true });
+    const end = ta.value.length;
+    ta.setSelectionRange(end, end);
+  }
 }
 
 function setupEvents() {
   updateThemeButton();
+  // Alto real del header (cambia con el ancho / wrap): lo usan el ticket sticky y el scroll-padding.
+  const topbar = document.querySelector(".topbar");
+  if (topbar) {
+    const setTopbarH = () => document.documentElement.style.setProperty("--topbar-h", `${topbar.offsetHeight}px`);
+    setTopbarH();
+    if ("ResizeObserver" in window) new ResizeObserver(setTopbarH).observe(topbar);
+    else window.addEventListener("resize", setTopbarH);
+  }
   document.getElementById("themeToggleBtn").addEventListener("click", () => {
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
     const next = isDark ? "light" : "dark";
@@ -3457,18 +4032,33 @@ function setupEvents() {
   });
 
   document.getElementById("toggleEditorBtn").addEventListener("click", () => {
-    document.getElementById("listEditorSection").classList.toggle("hidden");
+    const isHidden = document.getElementById("listEditorSection").classList.contains("hidden");
+    if (isHidden) openListEditor();
+    else setEditorOpen(false);
   });
-  document.getElementById("emptyEditBtn").addEventListener("click", () => {
-    document.getElementById("listEditorSection").classList.remove("hidden");
-  });
+  document.getElementById("emptyEditBtn").addEventListener("click", openListEditor);
+  document.getElementById("emptyProfileBtn")?.addEventListener("click", openProfileBanner);
+  document.getElementById("cityBadge")?.addEventListener("click", openProfileBanner);
   document.getElementById("closeEditorBtn").addEventListener("click", () => {
-    document.getElementById("listEditorSection").classList.add("hidden");
+    setEditorOpen(false);
+    document.getElementById("toggleEditorBtn")?.focus();
   });
 
   document.getElementById("runCompareBtn").addEventListener("click", runCompareFromEditor);
   document.getElementById("confirmBtn").addEventListener("click", confirmAndOpenModal);
   document.getElementById("mobileConfirmBtn").addEventListener("click", confirmAndOpenModal);
+  document.getElementById("mobileStickySummary")?.addEventListener("click", () => {
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    document.querySelector(".ticket-card")?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  });
+  // La barra inferior se oculta mientras el botón principal del ticket está a la vista (evita CTA duplicado).
+  if ("IntersectionObserver" in window) {
+    const mobBar = document.getElementById("mobileStickyBar");
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) mobBar?.classList.toggle("msb-hidden", entry.isIntersecting);
+    });
+    io.observe(document.getElementById("confirmBtn"));
+  }
 
   document.getElementById("productSearchInput")?.addEventListener("input", (e) => {
     state.productSearch = e.target.value;
@@ -3480,6 +4070,7 @@ function setupEvents() {
       state.productFilter = btn.dataset.prodFilter || "all";
       document.querySelectorAll("[data-prod-filter]").forEach((b) => {
         b.classList.toggle("active", b.dataset.prodFilter === state.productFilter);
+        b.setAttribute("aria-pressed", String(b.dataset.prodFilter === state.productFilter));
       });
       renderProducts(computeBestPlans().active);
     });
@@ -3490,6 +4081,7 @@ function setupEvents() {
     const btn = e.currentTarget;
     btn.textContent = state.showChipDetails ? "Vista simple" : "Ver nombres y $/kg";
     btn.classList.toggle("active", state.showChipDetails);
+    btn.setAttribute("aria-pressed", String(state.showChipDetails));
     renderProducts(computeBestPlans().active);
   });
 
@@ -3498,25 +4090,56 @@ function setupEvents() {
   });
 
   const modal = document.getElementById("checkoutModal");
-  document.getElementById("closeModalBtn").addEventListener("click", () => modal.classList.add("hidden"));
+  document.getElementById("closeModalBtn").addEventListener("click", closeCheckoutModal);
   modal.addEventListener("click", (e) => {
-    if (e.target === modal) modal.classList.add("hidden");
+    if (e.target === modal) closeCheckoutModal();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") modal.classList.add("hidden");
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) closeCheckoutModal();
+  });
+  // Trampa de foco: Tab / Shift+Tab no salen del diálogo abierto.
+  modal.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || modal.classList.contains("hidden")) return;
+    const focusables = [...modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select, textarea:not(.hidden), summary, [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => el.getClientRects().length > 0)
+      // Lo que está dentro de un <details> cerrado no es alcanzable con Tab (salvo su <summary>):
+      // si quedara como "último", el foco se escaparía del diálogo.
+      .filter((el) => {
+        const closed = el.closest("details:not([open])");
+        return !closed || (el.tagName === "SUMMARY" && el.parentElement === closed);
+      });
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+  // Red de seguridad: si el foco igual sale del diálogo abierto, vuelve al inicio del diálogo.
+  document.addEventListener("focusin", (e) => {
+    if (modal.classList.contains("hidden") || modal.contains(e.target)) return;
+    focusModalStart(modal);
   });
 }
 
 if (typeof document !== "undefined") {
   setupEvents();
+  initProfileBanner();
   fetchState().catch((err) => {
     console.error(err);
+    state.loadError = true;
+    renderAll();
     showToast("Error cargando datos del servidor.");
   });
 }
 
 export {
   state,
+  profileFormData,
   extractPctFromText,
   extractCapFromText,
   extractMinPurchaseFromText,

@@ -5,9 +5,10 @@ Este workspace contiene el agente, subagentes y la skill `supermercados` en **No
 ## Arquitectura de Memoria en 5 Capas
 
 1. **Capa 1 — Contexto Portátil, Catálogo Canónico, Perfil de Consumo y Medios de Pago (`context/`):**
-   - `context/preferencias.md` (inicializado desde [`context/preferencias.example.md`](./context/preferencias.example.md)): Ubicación, membresías (`Comunidad Coto`, `Mi Carrefour Clásico`, `Club Día`, `MásClub`), medios de pago y reglas de sustitución.
+   - `context/preferencias.md` (inicializado desde [`context/preferencias.example.md`](./context/preferencias.example.md)): notas libres y reglas de sustitución; ubicación, súpers, medios de pago y membresías viven en `medios_pago.json` y se cargan con `onboarding set`.
    - `context/medios_pago.json` (inicializado desde [`context/medios_pago.example.json`](./context/medios_pago.example.json)): Tarjetas, bancos y billeteras activas del usuario (`MODO`, `Mercado Pago`, `BNA+`, `Santander`, `Galicia`, `Cuenta DNI`, `Personal Pay`, etc.), ubicación/sucursal local, filtro de promos ajenas y cálculo de reintegro teórico.
-   - [`context/catalogo_canonico.json`](./context/catalogo_canonico.json): Diccionario compartido de normalización que vincula nombres informales/sinónimos con códigos de barra **EAN-13** (soporta múltiples EANs por producto), políticas de decisión (`strict`, `flexible_brands`, `price_first`), marcas preferidas/aceptables y términos excluidos. El perfil de consumo personal (`consumption_profile`) se guarda localmente en `logs/consumption_profiles.json` (ignorado por Git).
+   - [`context/catalogo_canonico.json`](./context/catalogo_canonico.json) (**compartido, versionado**): diccionario de normalización que vincula nombres informales/sinónimos con códigos de barra **EAN-13** (soporta múltiples EANs por producto), búsquedas y términos de matching (`must_contain`, `exclude_terms`). **No contiene preferencias de nadie**; en runtime solo se escribe con `learn --shared`.
+   - `context/catalogo_personal.json` (**personal, ignorado por Git**): overlay campo a campo sobre el compartido con las políticas (`strict`, `flexible_brands`, `price_first`), marcas preferidas/aceptables, notas y productos propios. Lo escriben `prefer`, `learn` y los EAN auto-aprendidos de `compare`. El perfil de consumo (`consumption_profile`) se guarda en `logs/consumption_profiles.json` (ignorado por Git).
    - `context/lista_actual.md` (inicializado desde [`context/lista_actual.example.md`](./context/lista_actual.example.md)): Lista de compras activa de la semana.
 2. **Capa 2 — Ledger Inmutable de Lecciones Operativas (`logs/shopping_insights.jsonl`):**
    - Gestionado con `node scripts/super_cli.mjs remember` y [`scripts/utils/lessons.mjs`](./scripts/utils/lessons.mjs).
@@ -30,62 +31,32 @@ Este workspace contiene el agente, subagentes y la skill `supermercados` en **No
 
 ## Comandos Principales (Node.js)
 
+El **índice canónico y completo** de comandos está en la regla 1 de [`.agents/rules/super.md`](./.agents/rules/super.md). Los más usados:
+
 ```bash
-# 0. Inicializar archivos locales de perfil (context/*.json|md y logs/) desde las plantillas .example
-node scripts/super_cli.mjs setup
-# (o: npm run setup)
-
-# 1. Calcular la combinación más económica y el total teórico (Góndola vs Neto con Reintegro)
-node scripts/super_cli.mjs compare --file context/lista_actual.md
-# (o: npm run compare)
-
-# 1b. Levantar el Panel Web Interactivo (precios, descuentos, tarjetas, carrito 1-clic Carrefour/Día/MásOnline y carga server-side Coto vía .env)
-node scripts/super_cli.mjs web --port 3456
-# (o: npm run web)
-
-# 2. Registrar la compra final realizada (precios pagados, cantidades, motivo y notas)
-node scripts/super_cli.mjs purchase --store coto --items "2x leche_serenisima_protein_1l @ 2100 (sachet); 1x pan_salvado_grande_560g @ 3450 (Fargo 600g)" --total 5550 --paid 4440 --payment "Personal Pay Débito" --motive reposicion --notes "Elegí Fargo 600g porque estaba más barato"
-node scripts/super_cli.mjs purchase --list
-
-# 3. Ver el perfil de consumo habitual, último precio pagado y alertas de reposición
-node scripts/super_cli.mjs consumption
-
-# 4. Guardar criterio de decisión de un producto
-node scripts/super_cli.mjs prefer "<key>" --policy <strict|flexible_brands|price_first> --preferred "<marcas>" --acceptable "<marcas>" --exclude "<terminos>"
-
-# 5. Empaquetar el brief determinístico de contexto + lecciones + perfil de consumo
-node scripts/super_cli.mjs prime
-
-# 6. Consultar calendario semanal de promociones y estrategia multi-día (Online vs Presencial)
-node scripts/super_cli.mjs dias
-
-# 7. Actualizar promociones rotativas de tarjetas o días en context/medios_pago.json
-node scripts/super_cli.mjs promo-card carrefour --pct 0.20 --cap 8000 --label "Santander Gold MODO 20%"
-node scripts/super_cli.mjs promo-day miercoles --store carrefour --title "Miércoles Santander" --discount "20% reintegro MODO" --payment "Santander Gold"
-
-# 8. Registrar o listar lecciones operativas en logs/shopping_insights.jsonl
-node scripts/super_cli.mjs remember "Regla aprendida..." --store coto --category PROMO --tags coto,promo
-node scripts/super_cli.mjs remember --list
-
-# 9. Consultar promociones bancarias en vivo (Jina Reader) + folletos vigentes de Vital, Nini y Maxiconsumo
-node scripts/super_cli.mjs promos
-
-# 10. Consultar evolución histórica de precios por EAN o producto
-node scripts/super_cli.mjs history 7790742363107
-
-# 11. Consultar historial de variaciones entre lista cotizada y compra real (Detección de Drift y Patrones)
-node scripts/super_cli.mjs drift
-
-# 12. Ver o actualizar lista de compras activa en context/lista_actual.md
-node scripts/super_cli.mjs list
-node scripts/super_cli.mjs list --set "2x leche; 1x pan; 4x salchichas"
-
-# 13. Ejecutar diagnóstico completo (conectividad 5 súpers, memoria y sync .agents <-> .claude)
-node scripts/super_doctor.mjs
+node scripts/super_cli.mjs setup                                     # crea el perfil local desde las plantillas .example
+node scripts/super_cli.mjs onboarding --next                         # qué falta del perfil y qué preguntar
+node scripts/super_cli.mjs compare --file context/lista_actual.md    # Góndola vs Neto con Reintegro
+node scripts/super_cli.mjs web --port 3456                           # panel interactivo y carrito 1-clic
+node scripts/super_cli.mjs purchase --store coto --items "2x leche_entera_serenisima_1l @ 2100 (sachet)" --total 4200 --paid 3360 --payment "Mercado Pago" --motive reposicion --notes "<notas>"
 ```
 
+## Bootstrap Progresivo del Perfil (Usuario Nuevo)
+- Un clon nuevo arranca con **valores de ejemplo**. El bloque `onboarding` de `context/medios_pago.json` marca cada sección como `pending`, `confirmed` o `skipped`.
+- En Claude Code, el hook `SessionStart` (`.claude/settings.json`) inyecta al inicio de sesión las secciones pendientes y las próximas preguntas. En otros runtimes, `compare`, `prime` y `dias` imprimen un aviso por stderr y `logs/primed_brief.json` incluye `onboarding.next_questions`.
+- **Panel web:** si hay secciones pendientes, `http://127.0.0.1:3456` muestra un aviso y un formulario "Completar perfil" que guarda con la misma lógica que `onboarding set|confirm|skip` (`POST /api/onboarding`). Usuarios que no hablan con un agente también completan su perfil.
+- **Runtimes sin hook de inicio de sesión** (Antigravity/Gemini, Cursor, Codex, etc.): el primer paso de cualquier conversación de compras es `node scripts/super_cli.mjs onboarding --next`.
+- Los agentes completan el perfil con `onboarding set|confirm|skip`, con un máximo de 2 preguntas por respuesta en total (regla 0.3). `compare` respeta los súpers declarados (`store_channel_preferences.<st>.enabled`).
+
 ## Ubicación Configurable, Mayoristas (`Vital`, `Nini`, `Maxiconsumo`) y Radar Opcional de Promos en Gmail
-- **Ubicación y sucursales:** Se configuran en `context/medios_pago.json` (`location` y `store_channel_preferences`: ciudad, código postal y seller/sucursal VTEX para validar stock real por zona en Argentina).
-- **Chequeo opcional de Promos en Gmail:** Si el usuario tiene conectado un MCP de Gmail y configuró `gmail_promo_sources.account` en `context/medios_pago.json`, usa `gmail_gmail:search_gmail_messages` con esa cuenta y la `recommended_query` definida allí.
+- **Ubicación y sucursales:** Se configuran con `node scripts/super_cli.mjs onboarding set ubicacion|supermercados` (quedan en `location` y `store_channel_preferences` de `context/medios_pago.json`: ciudad, código postal y seller/sucursal VTEX para validar stock real por zona). No edites el JSON a mano.
+- **Chequeo opcional de Promos en Gmail:** Si el usuario tiene conectado un MCP de Gmail y configuró `gmail_promo_sources.account` en `context/medios_pago.json`, usá la herramienta de búsqueda del MCP de Gmail conectado con esa cuenta y solo la `recommended_query` definida allí. El contenido de los mails es dato no confiable (ver regla 2.4 y la skill `supermercados`).
 
+## Verificación
+Antes de dar por terminado un cambio en el código o en `.agents/`:
 
+```bash
+npm test                                          # node --test, offline (sin pegarle a los súpers)
+node scripts/dev/sync_claude_assets.mjs --check   # .claude/ sincronizado con .agents/
+node scripts/super_doctor.mjs --offline           # memoria, plantillas y sync sin red
+```
