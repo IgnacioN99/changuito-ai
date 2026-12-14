@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>Changuito AI — Compras Inteligentes</title>
   <script>
     (function () {
@@ -21,7 +22,7 @@
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">🛒</div>
         <div>
-          <h1>Changuito AI <span class="badge-city" id="cityBadge">Argentina</span></h1>
+          <h1>Changuito AI <button type="button" class="badge-city" id="cityBadge">Argentina</button></h1>
           <p class="subtitle" id="lastUpdatedText">Cargando última cotización...</p>
         </div>
       </div>
@@ -33,24 +34,24 @@
         </div>
 
         <div class="control-group">
-          <label>Entrega</label>
-          <div class="segmented" id="shippingToggle" role="group" aria-label="Modalidad de entrega">
-            <button type="button" data-mode="delivery" class="seg-btn active">🚚 Envío</button>
-            <button type="button" data-mode="hybrid" class="seg-btn" title="Coto y Día presencial ($0 envío) + Carrefour/MásOnline con envío">🔀 Mixto (Envío + Presencial)</button>
-            <button type="button" data-mode="pickup" class="seg-btn" title="Compra presencial en sucursal o retiro en tienda">🏪 Todo Presencial ($0)</button>
+          <span class="control-label" id="lblEntrega">Entrega</span>
+          <div class="segmented" id="shippingToggle" role="group" aria-labelledby="lblEntrega">
+            <button type="button" data-mode="delivery" class="seg-btn active" aria-pressed="true" title="Todo con envío a domicilio">🚚 Envío</button>
+            <button type="button" data-mode="hybrid" class="seg-btn" aria-pressed="false" title="Mixto: los súpers que marcaste para ir al local van presencial ($0 envío); el resto, con envío">🔀 Mixto</button>
+            <button type="button" data-mode="pickup" class="seg-btn" aria-pressed="false" title="Todo presencial: comprás en el local o retirás en tienda ($0 envío)">🏪 Todo presencial</button>
           </div>
         </div>
 
         <div class="control-group">
-          <label>Pago</label>
-          <div class="segmented" id="paymentModeToggle" role="group" aria-label="Forma de pago">
-            <button type="button" data-pay="mixed" class="seg-btn active" title="Combina crédito (mes siguiente) y dinero en cuenta según mejor promo">🔀 Mixto</button>
-            <button type="button" data-pay="credit" class="seg-btn" title="Solo promos válidas con Tarjeta de Crédito (pagás el mes que viene)">💳 Crédito (mes sig.)</button>
-            <button type="button" data-pay="debit" class="seg-btn" title="Solo promos con dinero en cuenta / débito / billetera ahora">💵 En cuenta</button>
+          <span class="control-label" id="lblPago">Pago</span>
+          <div class="segmented" id="paymentModeToggle" role="group" aria-labelledby="lblPago">
+            <button type="button" data-pay="mixed" class="seg-btn active" aria-pressed="true" title="Combina crédito (próximo resumen) y dinero en cuenta según la mejor promo">🔀 Mixto</button>
+            <button type="button" data-pay="credit" class="seg-btn" aria-pressed="false" title="Solo promos válidas con tarjeta de crédito (se paga con el próximo resumen)">💳 Crédito</button>
+            <button type="button" data-pay="debit" class="seg-btn" aria-pressed="false" title="Solo promos con débito, dinero en cuenta o billetera">💵 Débito</button>
           </div>
         </div>
 
-        <button type="button" id="toggleEditorBtn" class="btn btn-secondary">✏️ Editar lista</button>
+        <button type="button" id="toggleEditorBtn" class="btn btn-secondary" aria-expanded="false" aria-controls="listEditorSection" aria-label="Editar lista">✏️<span class="btn-text"> Editar lista</span></button>
         <button type="button" id="themeToggleBtn" class="btn btn-outline btn-icon-text" aria-label="Cambiar tema" title="Modo claro / oscuro">🌙</button>
       </div>
     </div>
@@ -58,14 +59,14 @@
 
   <main class="container">
     <!-- Perfil del usuario: aviso + formulario progresivo (secciones pendientes del onboarding) -->
-    <section id="profileBanner" class="card profile-banner hidden" aria-live="polite"></section>
+    <section id="profileBanner" class="card profile-banner hidden"></section>
 
     <!-- Editor colapsable de lista -->
     <section id="listEditorSection" class="card editor-panel hidden">
       <div class="card-header">
         <div>
           <h2>📝 Tu Lista de Compras</h2>
-          <p class="muted">Escribí un producto por línea (ej: <code>2x leche descremada</code>, <code>1x yerba cachamate</code>). Cotizamos en vivo en los 5 supermercados.</p>
+          <p class="muted">Escribí un producto por línea (ej: <code>2x leche descremada</code>, <code>1x yerba cachamate</code>). Cotizamos en vivo en <span id="editorStoresText">tus súpers</span>.</p>
         </div>
         <button type="button" id="closeEditorBtn" class="btn-icon" aria-label="Cerrar editor">✕</button>
       </div>
@@ -85,9 +86,32 @@
     <!-- Estado vacío -->
     <section id="emptyState" class="card empty-state hidden">
       <div class="empty-emoji">🛒</div>
-      <h2>Todavía no hay una lista cotizada</h2>
-      <p class="muted">Cargá tus productos para comparar precios, ofertas de góndola, descuentos de tus tarjetas y armar tu carrito.</p>
-      <button type="button" id="emptyEditBtn" class="btn btn-primary">✏️ Cargar mi lista ahora</button>
+      <h2>Armá tu primera comparación</h2>
+      <ol class="empty-steps">
+        <li class="empty-step" id="emptyStep1">
+          <span class="step-num" aria-hidden="true"></span>
+          <div>
+            <strong>Contanos tu zona, súpers y medios de pago</strong>
+            <p class="muted">Así cotizamos donde comprás y con tus tarjetas.</p>
+            <button type="button" id="emptyProfileBtn" class="btn btn-primary">Completar perfil</button>
+          </div>
+        </li>
+        <li class="empty-step" id="emptyStep2">
+          <span class="step-num" aria-hidden="true"></span>
+          <div>
+            <strong>Cargá tu lista</strong>
+            <p class="muted">Un producto por línea, con cantidad si querés (ej. 2x leche).</p>
+            <button type="button" id="emptyEditBtn" class="btn btn-outline">✏️ Cargar mi lista</button>
+          </div>
+        </li>
+        <li class="empty-step" id="emptyStep3">
+          <span class="step-num" aria-hidden="true"></span>
+          <div>
+            <strong>Compará y armá el carrito</strong>
+            <p class="muted">Te mostramos qué día, en qué súper y con qué pagar, con Góndola y Neto con reintegro.</p>
+          </div>
+        </li>
+      </ol>
     </section>
 
     <!-- Contenido principal -->
@@ -95,17 +119,17 @@
       <!-- Hero + Selector rápido -->
       <section class="hero-bar card">
         <div class="hero-main">
-          <div class="hero-eyebrow">💡 Mejor opción real (incluye ofertas, tarjetas y envío)</div>
-          <h2 id="heroHeadline" class="hero-title">Calculando mejor combinación...</h2>
-          <p id="heroSubtext" class="muted"></p>
+          <div class="hero-eyebrow" id="heroEyebrow">💡 Mejor opción</div>
+          <div id="heroHeadline" class="hero-headline"><h2 class="hero-title">Calculando mejor combinación...</h2></div>
+          <div id="heroSubtext" class="hero-details"></div>
         </div>
 
         <div class="hero-controls">
           <div class="control-group">
-            <label>Criterio de productos</label>
-            <div class="segmented" id="variantModeToggle">
-              <button type="button" data-variant="preferred" class="seg-btn active">💎 Tus marcas</button>
-              <button type="button" data-variant="savings" class="seg-btn">💰 Más barato</button>
+            <span class="control-label" id="lblCriterio">Criterio de productos</span>
+            <div class="segmented" id="variantModeToggle" role="group" aria-labelledby="lblCriterio">
+              <button type="button" data-variant="preferred" class="seg-btn active" aria-pressed="true">💎 Tus marcas</button>
+              <button type="button" data-variant="savings" class="seg-btn" aria-pressed="false">💰 Más barato</button>
             </div>
           </div>
 
@@ -120,17 +144,17 @@
       <div class="workspace-grid">
         <section class="products-col">
           <div class="col-header">
-            <h3>Productos (<span id="productsCount">0</span>)</h3>
+            <h3>Productos (<span id="productsCount" aria-live="polite">0</span>)</h3>
             <span class="muted">Tocá cualquier súper para cambiar dónde comprás ese producto</span>
           </div>
           <div class="products-toolbar">
-            <input type="search" id="productSearchInput" class="prod-search-input" placeholder="🔍 Buscar producto o marca..." autocomplete="off">
+            <input type="search" id="productSearchInput" class="prod-search-input" placeholder="Buscar producto o marca…" aria-label="Buscar producto o marca" autocomplete="off">
             <div class="prod-filter-pills" role="group" aria-label="Filtrar productos">
-              <button type="button" class="filter-pill active" data-prod-filter="all">Todos</button>
-              <button type="button" class="filter-pill" data-prod-filter="promo">Con oferta/vol.</button>
-              <button type="button" class="filter-pill" data-prod-filter="alt">Alternativas</button>
+              <button type="button" class="filter-pill active" data-prod-filter="all" aria-pressed="true">Todos</button>
+              <button type="button" class="filter-pill" data-prod-filter="promo" aria-pressed="false">Con oferta/vol.</button>
+              <button type="button" class="filter-pill" data-prod-filter="alt" aria-pressed="false">Alternativas</button>
             </div>
-            <button type="button" id="toggleChipDetailsBtn" class="btn btn-outline btn-xs">Ver nombres y $/kg</button>
+            <button type="button" id="toggleChipDetailsBtn" class="btn btn-outline btn-xs" aria-pressed="false">Ver nombres y $/kg</button>
             <button type="button" id="quickDiaStockBtn" class="btn btn-outline btn-xs hidden">🔎 Stock Día</button>
           </div>
           <div id="productsList" class="products-list"></div>
@@ -150,9 +174,7 @@
 
             <div class="ticket-totals" id="ticketTotals"></div>
 
-            <button type="button" id="confirmBtn" class="btn btn-confirm btn-full">
-              ✅ Confirmar y Abrir Carrito →
-            </button>
+            <button type="button" id="confirmBtn" class="btn btn-confirm btn-full">✅ Confirmar y ver cómo comprar</button>
 
             <div id="ticketWhatsappBox" class="ticket-wa-box hidden"></div>
           </div>
@@ -163,7 +185,7 @@
 
   <!-- Barra móvil inferior -->
   <div class="mobile-sticky-bar hidden" id="mobileStickyBar">
-    <div id="mobileStickySummary"></div>
+    <button type="button" id="mobileStickySummary" class="msb-summary" aria-label="Ver el ticket y el detalle de pago"></button>
     <button type="button" id="mobileConfirmBtn" class="btn btn-confirm">Comprar →</button>
   </div>
 
@@ -184,6 +206,7 @@
     </div>
   </div>
 
+  <p id="srTotal" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>
