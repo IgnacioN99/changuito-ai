@@ -13,16 +13,27 @@ let TMP = "";
 let TMP_BASE = "";
 const TMP_ROOT = fs.realpathSync.native(os.tmpdir());
 
+// Copia recursiva con mkdirSync/copyFileSync. No usamos fs.cpSync: en Windows con Node 22.23 (implementación
+// en C++) copia a otra ruta cuando el destino tiene caracteres no-ASCII como "ñ".
+function copyDir(src, dst) {
+  fs.mkdirSync(dst, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const from = path.join(src, entry.name);
+    const to = path.join(dst, entry.name);
+    if (entry.isDirectory()) copyDir(from, to);
+    else if (entry.isFile()) fs.copyFileSync(from, to);
+  }
+}
+
 function copyIntoTmp() {
-  // La carpeta única se crea con nombre ASCII y la ruta con espacios + "ñ" con mkdirSync: en Windows con
-  // Node 22.23, fs.mkdtempSync con un prefijo no-ASCII devuelve una ruta donde después no aparecen los
-  // archivos (MODULE_NOT_FOUND antes de correr código del proyecto). realpath.native expande nombres 8.3
-  // (ej. C:\Users\RUNNER~1). Seguimos probando espacios + "ñ", que es lo que importa.
+  // Carpeta única con prefijo ASCII y la parte con espacios + "ñ" creada con mkdirSync (evita depender de
+  // mkdtemp/cpSync con rutas no-ASCII en Windows). realpath.native expande nombres 8.3 (C:\Users\RUNNER~1).
+  // Seguimos probando espacios + "ñ", que es lo que importa.
   TMP_BASE = fs.mkdtempSync(path.join(TMP_ROOT, "changuito-test-"));
   TMP = path.join(TMP_BASE, "con espacio ñ");
   fs.mkdirSync(TMP);
-  fs.cpSync(path.join(ROOT, "scripts"), path.join(TMP, "scripts"), { recursive: true });
-  fs.cpSync(path.join(ROOT, "web"), path.join(TMP, "web"), { recursive: true });
+  copyDir(path.join(ROOT, "scripts"), path.join(TMP, "scripts"));
+  copyDir(path.join(ROOT, "web"), path.join(TMP, "web"));
   fs.copyFileSync(path.join(ROOT, "package.json"), path.join(TMP, "package.json"));
   fs.mkdirSync(path.join(TMP, "context"), { recursive: true });
   fs.mkdirSync(path.join(TMP, "logs"), { recursive: true });
