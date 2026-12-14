@@ -5,7 +5,7 @@
  *    y cualquier comando de shell que mencione `.env` como archivo.
  * 2. Borrado o truncado (rm, unlink, shred, truncate, git rm sin --cached, git clean -x/-X, find -delete,
  *    redirección `>`) de la memoria del usuario DENTRO de este repo: context/medios_pago.json,
- *    context/preferencias.md, context/lista_actual.md, context/catalogo_canonico.json, logs/*.json(l)
+ *    context/preferencias.md, context/lista_actual.md, context/catalogo_canonico.json, context/catalogo_personal.json, logs/*.json(l)
  *    y los directorios context/ y logs/ completos. Los clones de prueba fuera del repo no se tocan.
  * 3. Sobrescritura con la herramienta Write de context/medios_pago.json, context/preferencias.md o logs/*.jsonl
  *    (salvo *.example.jsonl) dentro del repo: esos archivos se modifican solo vía `node scripts/super_cli.mjs`.
@@ -71,7 +71,7 @@ function isProtectedRel(rel) {
   if (rel === "" || rel === "." || rel === "*") return true; // el repo entero
   if (/^(context|logs)\/?$/.test(rel)) return true; // directorio completo
   if (/^(context|logs)\/[^/]*[*?[]/.test(rel)) return true; // glob dentro de context/ o logs/
-  if (/^context\/(medios_pago\.json|preferencias\.md|lista_actual\.md|catalogo_canonico\.json)$/.test(rel)) return true;
+  if (/^context\/(medios_pago\.json|preferencias\.md|lista_actual\.md|catalogo_canonico\.json|catalogo_personal\.json)$/.test(rel)) return true;
   if (/^logs\/.+\.jsonl?$/.test(rel)) return true;
   return false;
 }
@@ -83,7 +83,7 @@ function isWriteProtectedRel(rel) {
   return /^logs\/.+\.jsonl$/.test(rel) && !/\.example\.jsonl$/.test(rel);
 }
 
-const PROTECTED_SUFFIX_RE = /(^|\/)(context\/(medios_pago\.json|preferencias\.md|lista_actual\.md|catalogo_canonico\.json)|logs\/\S*\.jsonl?|context\/?|logs\/?)$/;
+const PROTECTED_SUFFIX_RE = /(^|\/)(context\/(medios_pago\.json|preferencias\.md|lista_actual\.md|catalogo_canonico\.json|catalogo_personal\.json)|logs\/\S*\.jsonl?|context\/?|logs\/?)$/;
 
 function tokenize(segment) {
   const out = [];

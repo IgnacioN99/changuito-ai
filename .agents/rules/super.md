@@ -27,7 +27,8 @@ Cuando el usuario pida buscar productos, comparar la lista, consultar el histori
   - `purchase --store <store> --items "<qty>x <key_o_nombre> @ <precio_unitario> (<presentación>); ..." --total <góndola> --paid <neto> --payment "<medio>" --motive <reposicion|stockeo|mixto> --notes "<notas>"` · `purchase --list` — registrar la compra real.
   - `consumption` — perfil de consumo habitual, último precio pagado y alertas de reposición.
   - `prefer "<key>" --policy <strict|flexible_brands|price_first> --preferred "<marcas>" --acceptable "<marcas>" --exclude "<terminos>"` — criterio de decisión por producto.
-  - `learn "<key>" "<ean>" --name "<nombre>" --aliases "<aliases>"` — enseñar un EAN canónico.
+  - `learn "<key>" "<ean>" --name "<nombre>" --aliases "<aliases>"` — enseñar un EAN (va al catálogo personal). `--shared` lo aporta al catálogo compartido versionado (solo si el usuario quiere contribuir al repo).
+  - `migrate-catalog` — copia marcas/políticas que hubieran quedado en `context/catalogo_canonico.json` a `context/catalogo_personal.json` (usuarios de versiones anteriores, antes de `git pull`).
   - `prime` — empaqueta contexto + lecciones + onboarding en `logs/primed_brief.json`.
   - `dias` — calendario semanal de promos y estrategia multi-día.
   - `promo-card <store> --pct <0.20> --cap <tope> [--min <compra_minima>] --label "<texto>" [--condition "<texto>"]` — reintegro por tarjeta/billetera.
@@ -70,7 +71,7 @@ Cuando el usuario pida buscar productos, comparar la lista, consultar el histori
      - Preguntale si le sirve aprovechar para stockearse (cuenta para el presupuesto de la regla 0.3).
 
 ## 4. Registro Post-Compra y Aprendizaje Continuo
-1. **Ítems Nuevos (`🧠 Aprendizaje de Preferencias`):** Cuando `compare` detecte productos sin regla en `context/catalogo_canonico.json`, cotizalos por defecto con `flexible_brands`. **Después** de entregar la cotización, preguntá el criterio (`strict`, `flexible_brands`, `price_first`) y variantes excluidas de **a un ítem por vez**, dentro del presupuesto de la regla 0.3, y guardalo con `node scripts/super_cli.mjs prefer ...`.
+1. **Ítems Nuevos (`🧠 Aprendizaje de Preferencias`):** Cuando `compare` liste productos sin regla personal (`unknown_decision_items`: productos nuevos o del catálogo compartido sin criterio guardado en `context/catalogo_personal.json`), cotizalos por defecto con `flexible_brands`. **Después** de entregar la cotización, preguntá el criterio (`strict`, `flexible_brands`, `price_first`) y variantes excluidas de **a un ítem por vez**, dentro del presupuesto de la regla 0.3, y guardalo con `node scripts/super_cli.mjs prefer ...`.
 2. **Registro de Compra Real y Entrevista Post-Compra (`🧾 Feedback Post-Compra`):**
    - Cuando el usuario pase la compra final que hizo y cuánto le costó, registrala con `node scripts/super_cli.mjs purchase ...` para guardar la variación de precios reales (`Δ%`) y recalcular `usual_qty` y `avg_days_between_purchases`.
    - Hacele la breve entrevista preguntando si fue **reposición o stockeo** y **por qué eligió esa presentación o marca** si cambió respecto a la habitual (respetando el presupuesto de la regla 0.3).

@@ -22,6 +22,10 @@ export const BASE_DIR = path.resolve(__dirname, "..");
 export const CONTEXT_DIR = path.join(BASE_DIR, "context");
 export const LOGS_DIR = path.join(BASE_DIR, "logs");
 export const CATALOG_PATH = path.join(CONTEXT_DIR, "catalogo_canonico.json");
+// Overlay personal (ignorado por Git): marcas, políticas, notas e ítems propios del usuario.
+export const PERSONAL_CATALOG_PATH = path.join(CONTEXT_DIR, "catalogo_personal.json");
+// Campos de decisión personales: nunca viven en el catálogo compartido.
+export const PERSONAL_CATALOG_FIELDS = ["tier_policy", "preferred_brands", "acceptable_brands", "decision_notes"];
 export const MEDIOS_PAGO_PATH = path.join(CONTEXT_DIR, "medios_pago.json");
 export const PREFERENCIAS_PATH = path.join(CONTEXT_DIR, "preferencias.md");
 export const SNAPSHOTS_PATH = path.join(LOGS_DIR, "price_snapshots.jsonl");
@@ -963,22 +967,55 @@ export async function searchAllStores({ query = "", ean = "", stores = ALL_STORE
   return Object.fromEntries(entries);
 }
 
+const EMPTY_CATALOG = { items: {}, global_exclude_terms: [] };
+const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Catálogo compartido (versionado en Git): EAN-13, nombres, alias, búsquedas y filtros de matching. */
+export function loadSharedCatalog() {
+  return readJsonFile(CATALOG_PATH, EMPTY_CATALOG) || structuredClone(EMPTY_CATALOG);
+}
+
+/** Overlay personal (ignorado por Git). Cada ítem guarda solo los campos que difieren del compartido. */
+export function loadPersonalCatalog() {
+  const p = readJsonFile(PERSONAL_CATALOG_PATH, EMPTY_CATALOG) || structuredClone(EMPTY_CATALOG);
+  p.items = p.items || {};
+  p.global_exclude_terms = p.global_exclude_terms || [];
+  return p;
+}
+
+/** Catálogo efectivo = compartido ⊕ personal (campo a campo) + perfiles de consumo locales. */
 export function loadCatalog() {
-  const cat = readJsonFile(CATALOG_PATH, { items: {}, global_exclude_terms: [] }) || { items: {}, global_exclude_terms: [] };
+  const shared = loadSharedCatalog();
+  const personal = loadPersonalCatalog();
+  const items = {};
+  for (const key of new Set([...Object.keys(shared.items || {}), ...Object.keys(personal.items)])) {
+    items[key] = { ...(shared.items?.[key] || {}), ...(personal.items[key] || {}) };
+  }
+  const cat = {
+    ...shared,
+    items,
+    global_exclude_terms: [...new Set([...(shared.global_exclude_terms || []), ...personal.global_exclude_terms])],
+  };
   const profiles = readJsonFile(CONSUMPTION_PROFILES_PATH, {}) || {};
   for (const [k, cp] of Object.entries(profiles)) {
-    if (cat.items?.[k] && cp && typeof cp === "object") {
+    if (cat.items[k] && cp && typeof cp === "object") {
       cat.items[k].consumption_profile = cp;
     }
   }
   return cat;
 }
 
+/**
+ * Persiste el catálogo efectivo SIN tocar el compartido: lo que difiere de context/catalogo_canonico.json
+ * va a context/catalogo_personal.json y los perfiles de consumo a logs/consumption_profiles.json.
+ */
 export function saveCatalog(catalog) {
-  const cleanItems = {};
-  // Si el archivo existe pero está corrupto, readJsonFile lanza y no se pisa nada.
+  // Si algún archivo existe pero está corrupto, readJsonFile lanza y no se pisa nada.
   const existingProfiles = readJsonFile(CONSUMPTION_PROFILES_PATH, {}) || {};
+  const shared = loadSharedCatalog();
+  const prevPersonal = loadPersonalCatalog();
   let hasProfileUpdates = false;
+  const personalItems = {};
   for (const [k, entry] of Object.entries(catalog.items || {})) {
     const copy = { ...entry };
     if (copy.consumption_profile) {
@@ -986,13 +1023,68 @@ export function saveCatalog(catalog) {
       hasProfileUpdates = true;
       delete copy.consumption_profile;
     }
-    cleanItems[k] = copy;
+    const sh = shared.items?.[k];
+    if (!sh) {
+      personalItems[k] = copy;
+      continue;
+    }
+    const prev = prevPersonal.items[k] || {};
+    const diff = {};
+    for (const [f, v] of Object.entries(copy)) {
+      // Un campo que el usuario ya fijó se conserva aunque hoy coincida con el compartido.
+      if (f in prev || !sameJson(v, sh[f])) diff[f] = v;
+    }
+    if (Object.keys(diff).length > 0) personalItems[k] = diff;
+  }
+  for (const [k, v] of Object.entries(prevPersonal.items)) {
+    if (!(k in personalItems) && !(k in (catalog.items || {}))) personalItems[k] = v;
   }
   if (hasProfileUpdates) {
     fs.mkdirSync(LOGS_DIR, { recursive: true });
     atomicWriteJson(CONSUMPTION_PROFILES_PATH, existingProfiles);
   }
-  atomicWriteJson(CATALOG_PATH, { ...catalog, items: cleanItems });
+  const sharedGlobal = new Set(shared.global_exclude_terms || []);
+  const nextPersonal = {
+    description:
+      "Catálogo PERSONAL (ignorado por Git): tus marcas, políticas y productos propios. Se mezcla sobre context/catalogo_canonico.json. Editalo con 'prefer' / 'learn'.",
+    global_exclude_terms: (catalog.global_exclude_terms || []).filter((t) => !sharedGlobal.has(t)),
+    items: personalItems,
+  };
+  const hadFile = fs.existsSync(PERSONAL_CATALOG_PATH);
+  if (!hadFile && Object.keys(personalItems).length === 0 && nextPersonal.global_exclude_terms.length === 0) return;
+  if (hadFile && sameJson(nextPersonal.items, prevPersonal.items) && sameJson(nextPersonal.global_exclude_terms, prevPersonal.global_exclude_terms)) return;
+  atomicWriteJson(PERSONAL_CATALOG_PATH, nextPersonal);
+}
+
+/**
+ * Mueve los campos personales (marcas, políticas, notas) que estén en el catálogo compartido al overlay
+ * personal. Con stripShared=true además los quita del compartido (uso del mantenedor antes de publicar).
+ */
+export function migratePersonalCatalogFields({ stripShared = false } = {}) {
+  const shared = loadSharedCatalog();
+  const personal = loadPersonalCatalog();
+  let moved = 0;
+  let items = 0;
+  for (const [k, entry] of Object.entries(shared.items || {})) {
+    const fields = PERSONAL_CATALOG_FIELDS.filter((f) => f in entry);
+    if (fields.length === 0) continue;
+    const target = (personal.items[k] = personal.items[k] || {});
+    let touched = false;
+    for (const f of fields) {
+      if (!(f in target)) {
+        target[f] = entry[f];
+        moved += 1;
+        touched = true;
+      }
+      if (stripShared) delete entry[f];
+    }
+    if (touched) items += 1;
+  }
+  personal.description =
+    "Catálogo PERSONAL (ignorado por Git): tus marcas, políticas y productos propios. Se mezcla sobre context/catalogo_canonico.json. Editalo con 'prefer' / 'learn'.";
+  atomicWriteJson(PERSONAL_CATALOG_PATH, personal);
+  if (stripShared) atomicWriteJson(CATALOG_PATH, shared);
+  return { moved, items };
 }
 
 export function passesFilters(candidate, { mustContain = [], excludeTerms = [] } = {}) {
@@ -1134,6 +1226,8 @@ export function resolveCanonicalItem(rawLine, catalog) {
       must_contain: bestEntry.must_contain || [],
       exclude_terms: [...globalExclude, ...(bestEntry.exclude_terms || [])],
       decision_notes: bestEntry.decision_notes || "",
+      // Sin tier_policy propio = el usuario todavía no definió su criterio para este producto.
+      has_rule: Boolean(bestEntry.tier_policy),
     };
   }
 
@@ -1452,9 +1546,10 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
       }
     }
 
-    if (!reqItem.canonical_key) {
+    if (!reqItem.canonical_key || reqItem.has_rule === false) {
       unknownItems.push({
         raw: reqItem.raw,
+        canonical_key: reqItem.canonical_key || null,
         display_name: reqItem.display_name,
         sample_options: sampleOptionsForUnknown,
       });
@@ -1620,6 +1715,15 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
 
     if (currentSub + accumulated >= minRequired) {
       const newCombo = JSON.parse(JSON.stringify(baseCombo));
+      if (!newCombo.breakdown[storeA]) {
+        newCombo.breakdown[storeA] = {
+          store_key: storeA,
+          store_name: STORE_NAMES[storeA] || storeA,
+          subtotal: 0,
+          items_count: 0,
+          items: [],
+        };
+      }
       for (const shift of toShift) {
         newCombo.breakdown[storeB].items = newCombo.breakdown[storeB].items.filter(
           (it) => it.requested_name !== shift.itemB.requested_name
@@ -1634,11 +1738,19 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
           (newCombo.breakdown[storeA].subtotal + shift.subA).toFixed(2)
         );
       }
-      newCombo.total = Number(
-        (newCombo.breakdown[storeA].subtotal + newCombo.breakdown[storeB].subtotal).toFixed(2)
-      );
       newCombo.breakdown[storeA].items_count = newCombo.breakdown[storeA].items.length;
       newCombo.breakdown[storeB].items_count = newCombo.breakdown[storeB].items.length;
+      if (newCombo.breakdown[storeB].items_count === 0) {
+        delete newCombo.breakdown[storeB];
+      }
+      newCombo.store_keys = Object.keys(newCombo.breakdown);
+      newCombo.stores_used = newCombo.store_keys.map((s) => STORE_NAMES[s] || s);
+      newCombo.stores_count = newCombo.store_keys.length;
+      newCombo.total = Number(
+        Object.values(newCombo.breakdown)
+          .reduce((acc, b) => acc + b.subtotal, 0)
+          .toFixed(2)
+      );
 
       const metricsBase = computeComboMetrics(baseCombo, mp);
       const metricsNew = computeComboMetrics(newCombo, mp);
@@ -2095,15 +2207,16 @@ export function printMarkdownComparison(report, stores) {
   if (unknowns.length > 0) {
     console.log("\n### 🧠 Aprendizaje de Preferencias (Productos Nuevos sin Regla Guardada)\n");
     console.log(
-      "Detecté productos que todavía no tienen tu regla de decisión en `context/catalogo_canonico.json`. Contame qué preferís para recordarlos siempre:"
+      "Detecté productos que todavía no tienen tu regla de decisión (se guardan en `context/catalogo_personal.json`). Contame qué preferís para recordarlos siempre:"
     );
     for (const u of unknowns) {
       const optsStr = (u.sample_options || [])
         .slice(0, 3)
         .map((o) => `\`${o.name}\` ($${fmtMoney(o.price)} en ${o.store})`)
         .join(" / ");
+      const keyHint = u.canonical_key ? ` *(clave: \`${u.canonical_key}\`)*` : "";
       console.log(
-        `- **${u.display_name}**: ¿Sos fiel a una marca específica (\`strict\`), aceptás 2-3 marcas según oferta (\`flexible_brands\`), o preferís el más barato (\`price_first\`)? Opciones vistas hoy: ${optsStr}`
+        `- **${u.display_name}**${keyHint}: ¿Sos fiel a una marca específica (\`strict\`), aceptás 2-3 marcas según oferta (\`flexible_brands\`), o preferís el más barato (\`price_first\`)? Opciones vistas hoy: ${optsStr}`
       );
     }
   }
@@ -2369,7 +2482,8 @@ export const USAGE = [
   `  ${CLI_CMD} drift                                      Variaciones lista cotizada vs compra real`,
   `  ${CLI_CMD} history <ean|producto>                     Evolución histórica de precios`,
   `  ${CLI_CMD} prefer <key> --policy <strict|flexible_brands|price_first> [--preferred "<marcas>"] [--exclude "<terminos>"]`,
-  `  ${CLI_CMD} learn <key> <ean> [--name "<nombre>"] [--aliases "<alias1,alias2>"]   (aliases del catálogo)`,
+  `  ${CLI_CMD} learn <key> <ean> [--name "<nombre>"] [--aliases "<alias1,alias2>"] [--shared]   (--shared: aporta al catálogo versionado)`,
+  `  ${CLI_CMD} migrate-catalog [--strip-shared]          Pasa tus marcas/políticas a context/catalogo_personal.json`,
   `  ${CLI_CMD} remember "<leccion>" [--store <super>] [--category <cat>] [--tags a,b] | --list | --prune <id>`,
   `  ${CLI_CMD} prime [--budget 8000]                      Empaqueta contexto + lecciones`,
   `  ${CLI_CMD} help                                       Muestra esta ayuda`,
@@ -2377,7 +2491,7 @@ export const USAGE = [
 
 const KNOWN_SUBCOMMANDS = new Set([
   "setup", "init", "onboarding", "perfil", "schedule", "dias", "semana", "calendario", "promo-card", "promo-day",
-  "search", "ean", "compare", "learn", "prefer", "remember", "prime", "purchase", "consumption", "history",
+  "search", "ean", "compare", "learn", "migrate-catalog", "prefer", "remember", "prime", "purchase", "consumption", "history",
   "promos", "drift", "list", "lista", "coto", "web", "ui", "help",
 ]);
 
@@ -2648,15 +2762,14 @@ async function main() {
     const brandsStr = getFlag(rest, "--brands", "");
     const aliasesStr = getFlag(rest, "--aliases", "");
 
-    const catalog = loadCatalog();
+    // --shared: aporta el producto al catálogo compartido (versionado) sin datos personales.
+    const sharedMode = hasFlag(rest, "--shared");
+    const catalog = sharedMode ? loadSharedCatalog() : loadCatalog();
     catalog.items = catalog.items || {};
     const entry = catalog.items[key] || {
       canonical_name: name,
       ean,
       search_query: query,
-      tier_policy: "flexible_brands",
-      preferred_brands: [],
-      acceptable_brands: [],
       must_contain: [],
       exclude_terms: [],
       aliases: [],
@@ -2664,14 +2777,38 @@ async function main() {
     entry.ean = ean;
     if (name) entry.canonical_name = name;
     if (query) entry.search_query = query;
-    if (brandsStr) entry.preferred_brands = brandsStr.split(",").map((b) => b.trim()).filter(Boolean);
+    if (brandsStr && sharedMode) {
+      console.error("⚠️ --brands es una preferencia personal: no se guarda en el catálogo compartido (usá 'prefer').");
+    } else if (brandsStr) {
+      entry.preferred_brands = brandsStr.split(",").map((b) => b.trim()).filter(Boolean);
+      entry.tier_policy = entry.tier_policy || "flexible_brands";
+    }
     if (aliasesStr) {
       const newAliases = aliasesStr.split(",").map((a) => a.trim()).filter(Boolean);
       entry.aliases = [...new Set([...(entry.aliases || []), ...newAliases])];
     }
     catalog.items[key] = entry;
-    saveCatalog(catalog);
-    console.log(`Catálogo actualizado: [${key}] -> EAN ${ean} (${entry.canonical_name})`);
+    if (sharedMode) {
+      for (const f of PERSONAL_CATALOG_FIELDS) delete entry[f];
+      atomicWriteJson(CATALOG_PATH, catalog);
+      console.log(`Catálogo COMPARTIDO actualizado: [${key}] -> EAN ${ean} (${entry.canonical_name}). Revisá el diff antes de commitear.`);
+    } else {
+      saveCatalog(catalog);
+      console.log(`Catálogo personal actualizado: [${key}] -> EAN ${ean} (${entry.canonical_name})`);
+    }
+    return;
+  }
+
+  if (sub === "migrate-catalog") {
+    const strip = hasFlag(rest, "--strip-shared");
+    const r = migratePersonalCatalogFields({ stripShared: strip });
+    console.log(`✅ ${r.moved} campos personales de ${r.items} productos copiados a context/catalogo_personal.json.`);
+    if (strip) {
+      console.log("   Se quitaron del catálogo compartido (context/catalogo_canonico.json): revisá el diff antes de commitear.");
+    } else {
+      console.log("   Tus preferencias ya están a salvo. Si tenías cambios locales en context/catalogo_canonico.json, ahora podés");
+      console.log("   descartarlos ('git checkout context/catalogo_canonico.json') y hacer 'git pull' sin perder nada.");
+    }
     return;
   }
 
@@ -2736,7 +2873,7 @@ async function main() {
     catalog.items[key] = entry;
     saveCatalog(catalog);
     console.log(
-      `✅ Preferencia guardada en context/catalogo_canonico.json: [${key}] (${entry.canonical_name}) | Política: ${entry.tier_policy} | Marcas pref: ${JSON.stringify(entry.preferred_brands)} | Excluir: ${JSON.stringify(entry.exclude_terms)}`
+      `✅ Preferencia guardada en context/catalogo_personal.json: [${key}] (${entry.canonical_name}) | Política: ${entry.tier_policy} | Marcas pref: ${JSON.stringify(entry.preferred_brands)} | Excluir: ${JSON.stringify(entry.exclude_terms)}`
     );
     return;
   }

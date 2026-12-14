@@ -84,7 +84,25 @@ async function main() {
       const items = cat?.items || {};
       const withEan = Object.values(items).filter((v) => v && v.ean).length;
       console.log(`✅ [2/5] Contexto y Catálogo Canónico: ${Object.keys(items).length} productos (${withEan} con EAN-13 verificado)`);
+      const leaked = Object.values(items).filter((v) => v && ("tier_policy" in v || "preferred_brands" in v)).length;
+      if (leaked > 0) {
+        console.log(`   ⚠️ ${leaked} productos del catálogo compartido tienen marcas/políticas personales → node scripts/super_cli.mjs migrate-catalog`);
+        warnings += 1;
+      }
     }
+  }
+  const personalCatPath = path.join(BASE_DIR, "context", "catalogo_personal.json");
+  if (fs.existsSync(personalCatPath)) {
+    const { data: pcat, error } = readJson(personalCatPath);
+    if (error) {
+      console.log(`❌ JSON inválido en ${rel(personalCatPath)}: ${error.message}`);
+      errors += 1;
+    } else {
+      const rules = Object.values(pcat?.items || {}).filter((v) => v && v.tier_policy).length;
+      console.log(`   ✅ Catálogo personal: ${Object.keys(pcat?.items || {}).length} productos con datos propios (${rules} con criterio de marca)`);
+    }
+  } else {
+    console.log("   ▫️ Catálogo personal: todavía sin preferencias propias (se crea con 'prefer' / 'learn')");
   }
   if (!fs.existsSync(prefPath)) {
     console.log(`   ⚠️ Falta ${rel(prefPath)} → npm run setup`);

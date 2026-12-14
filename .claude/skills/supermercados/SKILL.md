@@ -10,7 +10,7 @@ metadata:
 ## The task
 Transformar listas de compras informales en **la hoja de ruta de compra más económica** entre **Coto Digital, Carrefour, Día Online, MásOnline y Disco** (más folletos de Vital, Nini y Maxiconsumo) usando sus **APIs públicas (sin login)**. Cruza productos por **EAN-13** y precio por unidad (`$/kg`, `$/L`), detecta **promos por volumen**, aplica los criterios de marca, el consumo habitual y los medios de pago del usuario, y devuelve **qué comprar en cada lugar y el total teórico (Góndola y Neto con Reintegro)**. Además registra la **compra real** para auditar subas de precios y aprender la frecuencia de reposición.
 
-- **Memoria (5 capas) y archivos:** ver [`AGENTS.md`](../../../AGENTS.md). Resumen mínimo: `context/medios_pago.json` es el perfil (ubicación, súpers, medios de pago, membresías y promos, cargado con `onboarding set`); `context/preferencias.md` son **notas libres y reglas de sustitución; los datos del perfil viven en medios_pago.json vía onboarding**; `context/catalogo_canonico.json` es el catálogo EAN + criterios por ítem.
+- **Memoria (5 capas) y archivos:** ver [`AGENTS.md`](../../../AGENTS.md). Resumen mínimo: `context/medios_pago.json` es el perfil (ubicación, súpers, medios de pago, membresías y promos, cargado con `onboarding set`); `context/preferencias.md` son **notas libres y reglas de sustitución; los datos del perfil viven en medios_pago.json vía onboarding**; `context/catalogo_canonico.json` es el catálogo EAN compartido (versionado, sin preferencias) y `context/catalogo_personal.json` guarda los criterios por ítem del usuario (ignorado por Git).
 - **Comandos:** el índice canónico está en la **regla 1 de [`.agents/rules/super.md`](../../../.agents/rules/super.md)**. Ejecutalos directo, sin leer el código fuente.
 
 ## Ejemplos de sintaxis que no están en el índice
@@ -36,7 +36,7 @@ node scripts/super_cli.mjs purchase --store coto --items "2x leche_entera_sereni
 
 ## Protocolo Post-Compra (Entrevista de Consumo y Decisiones)
 Cuando el usuario comparta la compra final que realizó y cuánto le costó:
-1. **Registrá el ticket inmediatamente** con `purchase`, mapeando cada ítem a su clave canónica de `context/catalogo_canonico.json` (o su nombre si es nuevo), el precio unitario real (`@ <precio>`), la cantidad (`<qty>x`) y la presentación elegida (`(<nota>)`).
+1. **Registrá el ticket inmediatamente** con `purchase`, mapeando cada ítem a su clave canónica del catálogo (o su nombre si es nuevo), el precio unitario real (`@ <precio>`), la cantidad (`<qty>x`) y la presentación elegida (`(<nota>)`).
 2. **Mostrá el resumen de variación (`Δ%`)** entre lo que pagó esta vez y su compra previa (o el precio visto en `compare`).
 3. **Preguntas de refinamiento** (si no lo aclaró, dentro del presupuesto de preguntas):
    - **¿Reposición o stockeo?** *"¿Compraste esa cantidad porque se te había terminado o para stockearte por el precio/promo?"*

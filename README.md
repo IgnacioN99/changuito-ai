@@ -146,7 +146,8 @@ npm run check     # chequeos estáticos + sync .agents/ -> .claude/ (--check)
 
 - **CI:** matriz `ubuntu-latest` / `windows-latest` × Node **20 / 22 / 24**. Los tests no deben depender de la red ni de tu perfil local.
 - **Agentes, skills y reglas:** editá siempre en `.agents/` y nunca en `.claude/agents/` ni `.claude/skills/` (se regeneran con `npm run sync`).
-- **EANs auto-aprendidos:** antes de commitear, revisá el diff de `context/catalogo_canonico.json`; `learn` y `compare` pueden sumar EANs o alias que conviene validar a mano.
+- **Catálogo compartido vs personal:** `context/catalogo_canonico.json` (versionado) solo tiene EAN, alias y búsquedas. Tus marcas, políticas y productos propios van a `context/catalogo_personal.json` (ignorado por Git), así que `prefer`, `learn` y `compare` nunca ensucian el diff. Para aportar un producto al catálogo compartido usá `learn ... --shared` y revisá el diff antes del PR.
+- **¿Venís de una versión anterior y guardaste preferencias?** Antes de `git pull`, corré `node scripts/super_cli.mjs migrate-catalog`: copia tus marcas y políticas a `context/catalogo_personal.json`. Después podés descartar tus cambios locales del catálogo compartido (`git checkout context/catalogo_canonico.json`) y actualizar sin conflictos.
 - **Conectores nuevos:** incluí un test offline con fixture (ver "Cómo Sumar Nuevos Supermercados").
 
 ---

@@ -184,3 +184,51 @@ test("catálogo con JSON inválido no se pisa en learn", () => {
   assert.match(r.stderr, /catalogo_canonico\.json tiene JSON inválido/);
   assert.equal(fs.readFileSync(p, "utf8"), malformed);
 });
+
+// ── Catálogo compartido (versionado) vs personal (ignorado por Git) ──
+function resetCatalogs() {
+  // El test anterior deja el catálogo corrupto a propósito: partimos de copias limpias.
+  fs.copyFileSync(path.join(ROOT, "context", "catalogo_canonico.json"), tmpFile("context", "catalogo_canonico.json"));
+  fs.rmSync(tmpFile("context", "catalogo_personal.json"), { force: true });
+}
+
+test("prefer y learn escriben en catalogo_personal.json y nunca en el catálogo compartido", () => {
+  resetCatalogs();
+  const sharedBefore = fs.readFileSync(tmpFile("context", "catalogo_canonico.json"), "utf8");
+  const key = Object.keys(JSON.parse(sharedBefore).items)[0];
+  let r = cli("prefer", key, "--policy", "price_first", "--preferred", "MarcaTest");
+  assert.equal(r.code, 0, r.stderr);
+  r = cli("learn", "zz_overlay_test", "7790000000017", "--name", "Producto Overlay");
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(fs.readFileSync(tmpFile("context", "catalogo_canonico.json"), "utf8"), sharedBefore);
+  const personal = JSON.parse(fs.readFileSync(tmpFile("context", "catalogo_personal.json"), "utf8"));
+  assert.equal(personal.items[key].tier_policy, "price_first");
+  assert.deepEqual(personal.items[key].preferred_brands, ["MarcaTest"]);
+  assert.equal(personal.items[key].ean, undefined, "solo guarda los campos que difieren del compartido");
+  assert.equal(personal.items.zz_overlay_test.ean, "7790000000017");
+});
+
+test("learn --shared aporta al catálogo compartido sin campos personales", () => {
+  const r = cli("learn", "zz_shared_test", "7790000000024", "--name", "Compartido", "--shared", "--brands", "X");
+  assert.equal(r.code, 0, r.stderr);
+  const shared = JSON.parse(fs.readFileSync(tmpFile("context", "catalogo_canonico.json"), "utf8"));
+  assert.equal(shared.items.zz_shared_test.ean, "7790000000024");
+  for (const f of ["tier_policy", "preferred_brands", "acceptable_brands", "decision_notes"]) {
+    assert.equal(f in shared.items.zz_shared_test, false, f);
+  }
+});
+
+test("migrate-catalog --strip-shared mueve marcas/políticas al overlay sin cambiar el catálogo efectivo", async () => {
+  resetCatalogs();
+  const sharedPath = tmpFile("context", "catalogo_canonico.json");
+  const shared = JSON.parse(fs.readFileSync(sharedPath, "utf8"));
+  shared.items.zz_legacy = { canonical_name: "Legacy", ean: "7790000000031", tier_policy: "strict", preferred_brands: ["Vieja"], decision_notes: "nota" };
+  fs.writeFileSync(sharedPath, JSON.stringify(shared, null, 2));
+  const r = cli("migrate-catalog", "--strip-shared");
+  assert.equal(r.code, 0, r.stderr);
+  const after = JSON.parse(fs.readFileSync(sharedPath, "utf8"));
+  assert.deepEqual(after.items.zz_legacy, { canonical_name: "Legacy", ean: "7790000000031" });
+  const personal = JSON.parse(fs.readFileSync(tmpFile("context", "catalogo_personal.json"), "utf8"));
+  assert.equal(personal.items.zz_legacy.tier_policy, "strict");
+  assert.deepEqual(personal.items.zz_legacy.preferred_brands, ["Vieja"]);
+});
