@@ -30,7 +30,7 @@ Cruza productos por **código de barras EAN-13** y precio por unidad de medida (
 
 ---
 
-## 🚀 Inicio Rápido (3 pasos)
+## 🚀 Inicio Rápido (4 pasos)
 
 **Requisitos:** Node.js **v20 o superior** (sin `npm install`).
 
@@ -38,10 +38,15 @@ Cruza productos por **código de barras EAN-13** y precio por unidad de medida (
 # 1. Inicializar tu perfil local (crea context/medios_pago.json, preferencias.md y lista_actual.md ignorados por Git)
 npm run setup
 
-# 2. Verificar conectividad en vivo con los 5 supermercados
-npm run doctor
+# 2. Completar tu perfil (ciudad, súpers, bancos, membresías...). Los valores iniciales son DE EJEMPLO.
+#    Lo más fácil: pedile a tu agente "configurá mi perfil de compras" y te va preguntando de a poco.
+node scripts/super_cli.mjs onboarding --next
 
-# 3. Cotizar tu lista de compras y abrir el panel web interactivo
+# 3. Verificar instalación, plantillas y memoria sin red
+npm run doctor:offline
+#    (opcional) conectividad en vivo con los 5 supermercados + Vital: npm run doctor
+
+# 4. Cotizar tu lista de compras y abrir el panel web interactivo
 npm run compare
 npm run web
 ```
@@ -52,6 +57,8 @@ Luego abrí **`http://127.0.0.1:3456`** en tu navegador.
 
 ## ⚙️ Configurar tu Ciudad, Sucursales y Tarjetas
 
+> **Recomendado:** usá `node scripts/super_cli.mjs onboarding` (o pedíselo a tu agente) en lugar de editar los JSON a mano. Cada sección queda marcada como `pending` (valor de ejemplo), `confirmed` u `skipped`.
+
 Tus archivos personales están en `.gitignore` para que puedas hacer `git pull` o enviar PRs sin subir tus tarjetas ni tu historial de compras:
 
 1. **`context/medios_pago.json`** *(creado desde `context/medios_pago.example.json`)*:
@@ -59,7 +66,7 @@ Tus archivos personales están en `.gitignore` para que puedas hacer `git pull` 
    - **`store_channel_preferences`**: Configurá qué súpers tenés cerca para ir presencial (`$0` envío) y cuáles preferís solo con envío. Si en tu ciudad un súper (ej. Día) no hace envíos online, poné `"delivery_supported": false` y el `"vtex_seller"` de tu sucursal para validar stock presencial real.
    - **`owned_payment_methods` y `weekly_calendar`**: Tus bancos, tarjetas y billeteras (`MODO`, `Mercado Pago`, `BNA+`, `Santander`, `Galicia`, `BBVA`, `Cuenta DNI`, `Personal Pay`, etc.) y los topes/días vigentes del mes.
 2. **`context/preferencias.md`** *(creado desde `context/preferencias.example.md`)*:
-   - Resumen legible para que tu agente conozca tus membresías (`Comunidad Coto`, `Mi Carrefour`, `Club Día`, `MásClub`) y criterios generales.
+   - Notas libres y reglas de sustitución para tu agente. Los datos del perfil (ubicación, súpers, medios de pago y membresías) viven en `medios_pago.json` y se cargan con `onboarding set`.
 3. **`.env` (Opcional, solo para Coto 1-Clic):**
    - Copiá `.env.example` a `.env` y completá `COTO_USER` y `COTO_PASS` únicamente si querés empujar el carrito armado directo a tu cuenta de Coto Digital desde el panel web.
 
@@ -100,8 +107,9 @@ El motor está diseñado para que sumar cadenas nacionales o regionales sea muy 
 Cadenas como **Jumbo** (`jumbo.com.ar`), **Vea** (`vea.com.ar`), **Libertad / Hiperlibertad** (`hiperlibertad.com.ar`) o varias regionales usan **VTEX Intelligent Search / Catalog API**:
 1. Agregá la clave y `baseUrl` en `VTEX_STORES` dentro de `scripts/super_cli.mjs`.
 2. Agregá la tienda en `ALL_STORES`, `STORE_NAMES` y `CART_REDIRECT_SUPPORT` (si soporta permalink `/checkout/cart/add?...`, poné `supported: true`).
-3. Sumala al array `STORES` en `web/app.js`.
+3. Sumala al array `DEFAULT_STORES` en `web/app.js`.
 4. Corré `npm run doctor` para validar tiempos de respuesta y parseo de precios/EAN-13.
+5. Sumá un test offline con una respuesta JSON grabada (fixture) en `test/` para que el parseo quede cubierto sin pegarle a la API real.
 
 ### Caso B: Cadena con API propia (ej. La Anónima, Cooperativa Obrera, Toledo, Pingüino)
 1. Creá una función `async function searchMiSuper({ query = "", ean = "", limit = 8 })` en `scripts/super_cli.mjs` que devuelva objetos con el contrato estándar:
@@ -123,8 +131,23 @@ Cadenas como **Jumbo** (`jumbo.com.ar`), **Vea** (`vea.com.ar`), **Libertad / Hi
    }
    ```
 2. Registrala en `searchSingleStore()` en `scripts/super_cli.mjs` y verificá con `npm run doctor`.
+3. Sumá un test offline con una respuesta grabada (fixture) en `test/`: `npm test` nunca debe depender de la red.
 
 > **Importante si editás skills o subagentes:** Editá siempre en `.agents/` (única fuente de verdad) y ejecutá `npm run sync` para regenerar `.claude/` antes de commitear.
+
+---
+
+## 🧪 Desarrollo
+
+```bash
+npm test          # tests con node --test, 100% offline (sin pegarle a los supermercados)
+npm run check     # chequeos estáticos + sync .agents/ -> .claude/ (--check)
+```
+
+- **CI:** matriz `ubuntu-latest` / `windows-latest` × Node **20 / 22 / 24**. Los tests no deben depender de la red ni de tu perfil local.
+- **Agentes, skills y reglas:** editá siempre en `.agents/` y nunca en `.claude/agents/` ni `.claude/skills/` (se regeneran con `npm run sync`).
+- **EANs auto-aprendidos:** antes de commitear, revisá el diff de `context/catalogo_canonico.json`; `learn` y `compare` pueden sumar EANs o alias que conviene validar a mano.
+- **Conectores nuevos:** incluí un test offline con fixture (ver "Cómo Sumar Nuevos Supermercados").
 
 ---
 

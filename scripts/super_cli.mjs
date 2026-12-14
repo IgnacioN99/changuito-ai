@@ -12,9 +12,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { atomicAppendJsonl, atomicWriteJson } from "./utils/atomic_writer.mjs";
 import { activeLessons, addLesson, ensureInsightsSeed, pruneLesson, selectLessonsForBrief } from "./utils/lessons.mjs";
+import * as onboarding from "./utils/onboarding.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const BASE_DIR = path.resolve(__dirname, "..");
@@ -195,30 +196,126 @@ export const STORE_NAMES = {
   maxiconsumo: "Mayorista Maxiconsumo",
 };
 
-export function loadMediosPago() {
-  ensureBootstrapContext();
-  if (fs.existsSync(MEDIOS_PAGO_PATH)) {
-    try {
-      return JSON.parse(fs.readFileSync(MEDIOS_PAGO_PATH, "utf8"));
-    } catch {}
+/**
+ * Lee un JSON del perfil/catálogo. Si no existe devuelve una copia del `fallback`; si existe pero está mal
+ * formado lanza un error claro (code INVALID_PROFILE_JSON) para que NUNCA se sobrescriba con valores por defecto.
+ */
+export function readJsonFile(p, fallback) {
+  let raw;
+  try {
+    raw = fs.readFileSync(p, "utf8");
+  } catch (err) {
+    if (err && err.code === "ENOENT") return structuredClone(fallback);
+    throw err;
   }
-  return {
-    owned_payment_methods: [],
-    owned_memberships: [],
-    excluded_promo_keywords: [],
-    theoretical_card_promos: {},
-  };
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      const e = new Error(
+        `${path.relative(BASE_DIR, p)} tiene JSON inválido (${err.message}); corregilo o restaurá desde la plantilla .example`
+      );
+      e.code = "INVALID_PROFILE_JSON";
+      e.file = p;
+      throw e;
+    }
+    throw err;
+  }
+}
+
+const DEFAULT_MEDIOS_PAGO = {
+  owned_payment_methods: [],
+  owned_memberships: [],
+  excluded_promo_keywords: [],
+  theoretical_card_promos: {},
+};
+
+/** Devuelve { mp, fromFile }: `fromFile` es true solo si el perfil se leyó y parseó desde disco. */
+function readMediosPago() {
+  ensureBootstrapContext();
+  const fromFile = fs.existsSync(MEDIOS_PAGO_PATH);
+  const mp = readJsonFile(MEDIOS_PAGO_PATH, DEFAULT_MEDIOS_PAGO);
+  return { mp: mp && typeof mp === "object" ? mp : structuredClone(DEFAULT_MEDIOS_PAGO), fromFile };
+}
+
+export function loadMediosPago() {
+  return readMediosPago().mp;
+}
+
+/** Lectura best-effort para los conectores de búsqueda: sin bootstrap (no crea archivos) y sin lanzar. */
+function peekMediosPago() {
+  try {
+    return readJsonFile(MEDIOS_PAGO_PATH, DEFAULT_MEDIOS_PAGO) || {};
+  } catch {
+    return {};
+  }
 }
 
 export function saveMediosPago(medios) {
   atomicWriteJson(MEDIOS_PAGO_PATH, medios);
 }
 
-export function isPromoAllowed(promoText) {
+/** Carga medios_pago.json garantizando el bloque `onboarding` (migra una vez y persiste si hizo falta). */
+export function loadProfileWithOnboarding() {
+  const { mp, fromFile } = readMediosPago();
+  const { changed } = onboarding.ensureOnboardingState(mp);
+  // Solo persistimos si el archivo existía y se parseó bien: el objeto por defecto nunca pisa un archivo.
+  if (changed && fromFile) saveMediosPago(mp);
+  return mp;
+}
+
+/** Supermercados que el usuario declaró usar (`store_channel_preferences.<st>.enabled !== false`). */
+export function getActiveStores(mp = loadMediosPago()) {
+  const prefs = mp?.store_channel_preferences || {};
+  const active = ALL_STORES.filter((st) => prefs[st]?.enabled !== false);
+  return active.length > 0 ? active : ALL_STORES;
+}
+
+/**
+ * Aviso cuando el perfil todavía tiene valores de ejemplo. Siempre va a stderr (no rompe --json en stdout);
+ * con `{ stdout: true }` también se imprime en stdout para que los agentes que solo leen stdout lo vean.
+ */
+export function printOnboardingNotice({ stdout = false } = {}) {
+  try {
+    const msg = onboarding.onboardingNotice(loadProfileWithOnboarding());
+    if (msg) {
+      console.error(msg);
+      if (stdout) console.log(msg);
+    }
+  } catch (err) {
+    if (err?.code === "INVALID_PROFILE_JSON") throw err;
+  }
+}
+
+const PROMOS_PENDING_HINT =
+  "💡 La sección promos sigue con ejemplos: si ya cargaste las reales, corré `onboarding set promos --limpiar-ejemplos` y `onboarding confirm promos`.";
+
+function isSectionPending(mp, id) {
+  return (mp?.onboarding?.sections?.[id]?.status ?? "pending") === "pending";
+}
+
+// Caché perezosa de excluded_promo_keywords (se relee solo si cambia el mtime del archivo; sin escrituras).
+let excludedPromoCache = { mtimeMs: null, keywords: [] };
+function getExcludedPromoKeywords() {
+  let mtimeMs = -1;
+  try {
+    mtimeMs = fs.statSync(MEDIOS_PAGO_PATH).mtimeMs;
+  } catch {}
+  if (excludedPromoCache.mtimeMs !== mtimeMs) {
+    let keywords = [];
+    try {
+      keywords = readJsonFile(MEDIOS_PAGO_PATH, {})?.excluded_promo_keywords || [];
+    } catch {}
+    excludedPromoCache = { mtimeMs, keywords };
+  }
+  return excludedPromoCache.keywords;
+}
+
+export function isPromoAllowed(promoText, mp = null) {
   if (!promoText) return false;
-  const mp = loadMediosPago();
   const norm = String(promoText).toLowerCase();
-  for (const exc of mp.excluded_promo_keywords || []) {
+  const excluded = mp ? mp.excluded_promo_keywords || [] : getExcludedPromoKeywords();
+  for (const exc of excluded) {
     if (norm.includes(String(exc).toLowerCase())) return false;
   }
   return true;
@@ -406,7 +503,7 @@ export async function searchVtex(storeKey, { query = "", ean = "", limit = 8 } =
   // En Carrefour y Día filtramos disponibilidad real por código postal / seller configurado via simulación VTEX:
   if ((storeKey === "carrefour" || storeKey === "dia") && results.length > 0) {
     try {
-      const mp = loadMediosPago();
+      const mp = peekMediosPago();
       const storePref = mp?.store_channel_preferences?.[storeKey] || {};
       const postalCode = String(storePref?.postal_code || mp?.location?.postal_code || "").trim();
       const targetSeller = storeKey === "dia" && storePref?.vtex_seller ? String(storePref.vtex_seller) : null;
@@ -522,7 +619,7 @@ export async function searchCotoConstructor({ query = "", ean = "", limit = 8, b
   const term = String(ean || query || "").trim();
   if (!term) return [];
   const normBranch = normalizeCotoBranchId(
-    branchId || loadMediosPago()?.store_channel_preferences?.coto?.branch_id || ""
+    branchId || peekMediosPago()?.store_channel_preferences?.coto?.branch_id || ""
   );
   const params = new URLSearchParams({
     key: COTO_CONSTRUCTOR_KEY,
@@ -867,33 +964,20 @@ export async function searchAllStores({ query = "", ean = "", stores = ALL_STORE
 }
 
 export function loadCatalog() {
-  let cat = { items: {}, global_exclude_terms: [] };
-  if (fs.existsSync(CATALOG_PATH)) {
-    try {
-      cat = JSON.parse(fs.readFileSync(CATALOG_PATH, "utf8"));
-    } catch {}
-  }
-  if (fs.existsSync(CONSUMPTION_PROFILES_PATH)) {
-    try {
-      const profiles = JSON.parse(fs.readFileSync(CONSUMPTION_PROFILES_PATH, "utf8")) || {};
-      for (const [k, cp] of Object.entries(profiles)) {
-        if (cat.items?.[k] && cp && typeof cp === "object") {
-          cat.items[k].consumption_profile = cp;
-        }
-      }
-    } catch {}
+  const cat = readJsonFile(CATALOG_PATH, { items: {}, global_exclude_terms: [] }) || { items: {}, global_exclude_terms: [] };
+  const profiles = readJsonFile(CONSUMPTION_PROFILES_PATH, {}) || {};
+  for (const [k, cp] of Object.entries(profiles)) {
+    if (cat.items?.[k] && cp && typeof cp === "object") {
+      cat.items[k].consumption_profile = cp;
+    }
   }
   return cat;
 }
 
 export function saveCatalog(catalog) {
   const cleanItems = {};
-  let existingProfiles = {};
-  if (fs.existsSync(CONSUMPTION_PROFILES_PATH)) {
-    try {
-      existingProfiles = JSON.parse(fs.readFileSync(CONSUMPTION_PROFILES_PATH, "utf8")) || {};
-    } catch {}
-  }
+  // Si el archivo existe pero está corrupto, readJsonFile lanza y no se pisa nada.
+  const existingProfiles = readJsonFile(CONSUMPTION_PROFILES_PATH, {}) || {};
   let hasProfileUpdates = false;
   for (const [k, entry] of Object.entries(catalog.items || {})) {
     const copy = { ...entry };
@@ -987,9 +1071,10 @@ export function scoreCandidate(
 }
 
 export function parseLineQty(rawText) {
-  let clean = rawText.trim().replace(/^(?:[-*•]+(?:\s*\[[ xX]\])?|\d+[.)])\s*/, "").trim();
+  let clean = String(rawText || "").trim().replace(/^(?:[-*•]+(?:\s*\[[ xX]\])?|\d+[.)](?=\s))\s*/, "").trim();
   let qty = 1;
-  const mQty = clean.match(/^(\d+)\s*(?:x|un|unidades|paquetes|botellas|cajas|sach[eé]ts?)?\b\s*(.+)$/i);
+  // `(?![.,/]\d)` evita tomar "2.5 kg", "1,5L" o "1/2 kg" como cantidad de unidades.
+  const mQty = clean.match(/^(\d+)(?![.,/]\d)\s*(?:x|un|unidades|paquetes|botellas|cajas|sach[eé]ts?)?\b\s*(.+)$/i);
   if (mQty) {
     const possibleQty = parseInt(mQty[1], 10);
     const rest = mQty[2].trim();
@@ -1068,6 +1153,19 @@ export function resolveCanonicalItem(rawLine, catalog) {
   };
 }
 
+/**
+ * Interpreta montos en formato argentino: "2.100" -> 2100, "1.234,50" -> 1234.5, "12,5" -> 12.5, "$ 3.450" -> 3450.
+ * Devuelve NaN si está vacío o no es un número.
+ */
+export function parseArsAmount(str) {
+  if (str === null || str === undefined) return NaN;
+  const s = String(str).replace(/\$/g, "").replace(/\s+/g, "");
+  if (!s) return NaN;
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) return parseFloat(s.replace(/\./g, "").replace(",", "."));
+  if (/^\d+,\d{1,2}$/.test(s)) return parseFloat(s.replace(",", "."));
+  return parseFloat(s);
+}
+
 export const fmtMoney = (n, decimals = 0) =>
   Number(n || 0).toLocaleString("en-US", {
     minimumFractionDigits: decimals,
@@ -1094,7 +1192,10 @@ export function calcTheoreticalNet(storeKey, grossSubtotal, mp) {
 
 export function computeComboMetrics(combo, mp) {
   if (!combo) return null;
-  const shippingFee = Number(mp?.shipping_defaults?.standard_delivery_fee_ars || 3500);
+  // Un envío de $0 (gratis) es válido: solo usamos 3500 si el valor falta o no es un número >= 0.
+  const rawFee = mp?.shipping_defaults?.standard_delivery_fee_ars;
+  const feeNum = rawFee === null || rawFee === undefined || rawFee === "" ? NaN : Number(rawFee);
+  const shippingFee = Number.isFinite(feeNum) && feeNum >= 0 ? feeNum : 3500;
   let totalNeto = 0;
   let totalReintegro = 0;
   const warnings = [];
@@ -1128,7 +1229,7 @@ export function computeComboMetrics(combo, mp) {
 export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLearnEan = true) {
   const catalog = loadCatalog();
   const mp = loadMediosPago();
-  let catalogDirty = false;
+  const learnedEans = new Map();
   const resolvedList = rawItems.filter((x) => x.trim()).map((x) => resolveCanonicalItem(x, catalog));
 
   const comparisonRows = [];
@@ -1208,7 +1309,7 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
         if (autoLearnEan && reqItem.canonical_key && catalog.items?.[reqItem.canonical_key]) {
           if (!catalog.items[reqItem.canonical_key].ean) {
             catalog.items[reqItem.canonical_key].ean = discoveredEan;
-            catalogDirty = true;
+            learnedEans.set(reqItem.canonical_key, discoveredEan);
           }
         }
         const missingEanStores = stores.filter(
@@ -1368,7 +1469,18 @@ export async function compareShoppingList(rawItems, stores = ALL_STORES, autoLea
     });
   }
 
-  if (catalogDirty) saveCatalog(catalog);
+  if (learnedEans.size > 0) {
+    // Releemos el catálogo FRESCO para no revertir cambios de prefer/learn hechos mientras cotizábamos.
+    const fresh = loadCatalog();
+    let dirty = false;
+    for (const [k, e] of learnedEans) {
+      if (fresh.items?.[k] && !fresh.items[k].ean) {
+        fresh.items[k].ean = e;
+        dirty = true;
+      }
+    }
+    if (dirty) saveCatalog(fresh);
+  }
 
   function buildComboItem(req, cand, qty, sub) {
     return {
@@ -1999,39 +2111,334 @@ export function printMarkdownComparison(report, stores) {
 
 function getFlag(args, flagName, defaultVal = null) {
   const idx = args.indexOf(flagName);
-  if (idx !== -1 && idx + 1 < args.length) return args[idx + 1];
-  return defaultVal;
+  if (idx === -1) return defaultVal;
+  const val = args[idx + 1];
+  // Un flag seguido de otro flag (o al final) no tiene valor: no "tragamos" el flag siguiente.
+  if (val === undefined || String(val).startsWith("--")) return defaultVal;
+  return val;
 }
 
 function hasFlag(args, flagName) {
   return args.includes(flagName);
 }
 
+function printOnboardingSection(sec, { withHowTo = true } = {}) {
+  const icon = sec.status === "confirmed" ? "✅" : sec.status === "skipped" ? "⏭️ " : sec.blocking ? "❗" : "▫️ ";
+  const tag = sec.status === "pending" ? (sec.blocking ? " [PENDIENTE · conviene preguntarlo antes de cotizar]" : " [pendiente]") : sec.status === "skipped" ? " [omitida]" : sec.source === "migrated" ? " [detectada]" : "";
+  console.log(`${icon} ${sec.id.padEnd(13)} ${sec.title}${tag}`);
+  const placeholder = /^(sin datos|no configurado)$/.test(sec.current_value);
+  console.log(`   Valor actual: ${sec.current_value}${sec.status === "pending" && !placeholder ? "  ← de ejemplo / sin confirmar" : ""}`);
+  if (withHowTo && sec.status === "pending") {
+    console.log(`   ❓ Preguntá: ${sec.question}`);
+    console.log(`   💾 Guardá:   ${sec.command}`);
+    console.log(`   👍 Si el valor actual ya es correcto: node scripts/super_cli.mjs onboarding confirm ${sec.id}`);
+  }
+}
+
+async function runOnboardingCommand(rest) {
+  const action = rest[0] && !rest[0].startsWith("--") ? rest[0].toLowerCase() : "status";
+  const args = action === "status" ? rest : rest.slice(1);
+
+  // Hook SessionStart: nunca debe fallar ni bloquear el arranque del agente.
+  if (hasFlag(rest, "--hook")) {
+    try {
+      const text = onboarding.onboardingHookText(loadProfileWithOnboarding());
+      if (text) console.log(text);
+    } catch (err) {
+      if (err?.code === "INVALID_PROFILE_JSON") {
+        console.log("⚠️ context/medios_pago.json tiene JSON inválido: corregilo antes de seguir (no se modificó).");
+      }
+    }
+    return;
+  }
+
+  const mp = loadProfileWithOnboarding();
+
+  if (action === "status") {
+    const st = onboarding.onboardingStatus(mp);
+    if (hasFlag(args, "--json")) {
+      console.log(JSON.stringify(st, null, 2));
+      return;
+    }
+    if (hasFlag(args, "--next")) {
+      const n = parseInt(getFlag(args, "--n", "2"), 10) || 2;
+      if (st.complete) {
+        console.log("✅ Perfil completo: no hay preguntas pendientes.");
+        return;
+      }
+      console.log(`=== 🧭 Próximas preguntas del perfil (${st.progress} confirmadas) ===`);
+      console.log("Preguntá de a una o dos por respuesta; si el usuario no quiere contestar, usá 'onboarding skip <seccion>'.\n");
+      for (const sec of st.next.slice(0, n)) printOnboardingSection(sec);
+      return;
+    }
+    console.log(`=== 🧭 Perfil del usuario: ${st.progress} secciones confirmadas ===\n`);
+    for (const sec of st.sections) printOnboardingSection(sec, { withHowTo: false });
+    if (!st.complete) {
+      console.log(`\n➡️  Siguiente: node scripts/super_cli.mjs onboarding --next`);
+    }
+    return;
+  }
+
+  const section = (args[0] || "").toLowerCase();
+  const valid = onboarding.SECTION_IDS;
+  if (["confirm", "skip", "reset", "set"].includes(action) && !valid.includes(section)) {
+    console.error(`Sección inválida '${section}'. Opciones: ${valid.join(", ")}`);
+    process.exit(1);
+  }
+
+  if (action === "confirm" || action === "skip" || action === "reset") {
+    const status = action === "confirm" ? "confirmed" : action === "skip" ? "skipped" : "pending";
+    onboarding.markSection(mp, section, status, { note: getFlag(args, "--nota") || undefined });
+    saveMediosPago(mp);
+    const label = { confirmed: "confirmada", skipped: "omitida (no se vuelve a preguntar)", pending: "vuelta a pendiente" }[status];
+    console.log(`✅ Sección '${section}' ${label}. Valor actual: ${onboarding.summarizeSection(section, mp)}`);
+    return;
+  }
+
+  if (action !== "set") {
+    console.error("Uso: node scripts/super_cli.mjs onboarding [--next|--json] | set <seccion> ... | confirm <seccion> | skip <seccion> | reset <seccion>");
+    process.exit(1);
+  }
+
+  const value = args[1] && !args[1].startsWith("--") ? args[1] : null;
+  const warnings = [];
+  // Si la sección seguía pendiente, sus valores actuales son DE EJEMPLO: un set parcial no debe confirmarlos.
+  const wasPending = (mp.onboarding?.sections?.[section]?.status ?? "pending") === "pending";
+  let keepPending = false;
+  const missingQuestions = [];
+
+  switch (section) {
+    case "ubicacion": {
+      const city = getFlag(args, "--ciudad") || getFlag(args, "--city");
+      const province = getFlag(args, "--provincia") || getFlag(args, "--province");
+      const postalCode = getFlag(args, "--cp") || getFlag(args, "--postal");
+      if (!city && !postalCode) {
+        console.error('Uso: onboarding set ubicacion --ciudad "<ciudad>" --provincia "<provincia>" --cp <codigo_postal>');
+        process.exit(1);
+      }
+      if (!postalCode && wasPending) {
+        // No dejamos el CP/provincia de la plantilla asociados a la ciudad real del usuario.
+        mp.location = mp.location || {};
+        const oldCp = String(mp.location.postal_code ?? "");
+        mp.location.postal_code = null;
+        if (!province) mp.location.province = null;
+        for (const pref of Object.values(mp.store_channel_preferences || {})) {
+          if (pref && oldCp && String(pref.postal_code ?? "") === oldCp) pref.postal_code = null;
+        }
+        keepPending = true;
+        missingQuestions.push(`¿Cuál es tu código postal? → node scripts/super_cli.mjs onboarding set ubicacion --cp <codigo_postal>`);
+      } else if (!postalCode) {
+        warnings.push("Falta el código postal: es el que define stock y precios regionales en Carrefour y Día.");
+      }
+      onboarding.setLocation(mp, { city, province, postalCode });
+      break;
+    }
+    case "supermercados": {
+      const opts = {
+        use: getFlag(args, "--usa") || value,
+        presencial: getFlag(args, "--presencial"),
+        envio: getFlag(args, "--envio"),
+        sinEnvio: getFlag(args, "--sin-envio"),
+        mayoristas: getFlag(args, "--mayoristas"),
+      };
+      if (!opts.use && !opts.presencial && !opts.envio && !opts.sinEnvio && opts.mayoristas === null) {
+        console.error('Uso: onboarding set supermercados --usa "coto,dia" [--presencial "coto"] [--envio "dia"] [--sin-envio "dia"] [--mayoristas "vital"]');
+        process.exit(1);
+      }
+      if (wasPending && !opts.use) {
+        keepPending = true;
+        missingQuestions.push('¿En qué súpers comprás? → node scripts/super_cli.mjs onboarding set supermercados --usa "coto,dia"');
+      }
+      const { unknown } = onboarding.setStores(mp, opts);
+      if (unknown.length) {
+        warnings.push(`Sin conector todavía para: ${unknown.join(", ")} (quedan anotados como nota; ver README "Cómo sumar nuevos supermercados").`);
+        mp.user_profile = mp.user_profile || {};
+        mp.user_profile.other_stores = [...new Set([...(mp.user_profile.other_stores || []), ...unknown])];
+      }
+      break;
+    }
+    case "medios_pago": {
+      const add = getFlag(args, "--agregar") || getFlag(args, "--add");
+      const remove = getFlag(args, "--quitar") || getFlag(args, "--remove");
+      if (!value && !add && !remove) {
+        console.error('Uso: onboarding set medios_pago "Galicia Visa Crédito, Mercado Pago" | --agregar "<medio>" | --quitar "<id o nombre>"');
+        process.exit(1);
+      }
+      // Con la sección pendiente, la lista actual es de EJEMPLO: "--agregar" reemplaza en vez de sumarse a la plantilla.
+      const replaceExamples = wasPending && add && !value;
+      const rep = replaceExamples
+        ? onboarding.setPaymentMethods(mp, { replace: add, remove })
+        : onboarding.setPaymentMethods(mp, { replace: value, add, remove });
+      if (replaceExamples) warnings.push("Reemplacé los medios de pago de ejemplo de la plantilla por los que indicaste.");
+      if (rep.unexcluded.length) warnings.push(`Dejé de excluir promos con: ${rep.unexcluded.join(", ")} (el usuario tiene ese medio).`);
+      break;
+    }
+    case "membresias":
+      if (!value) {
+        console.error('Uso: onboarding set membresias "comunidad coto, club dia" | "ninguna"');
+        process.exit(1);
+      }
+      onboarding.setMemberships(mp, value);
+      break;
+    case "promos": {
+      if (!hasFlag(args, "--limpiar-ejemplos")) {
+        console.error("Uso: onboarding set promos --limpiar-ejemplos   (o cargá las reales con promo-card/promo-day y luego 'onboarding confirm promos')");
+        process.exit(1);
+      }
+      const r = onboarding.clearExamplePromos(mp);
+      warnings.push(`Quité ${r.removed} promos de ejemplo del calendario y dejé en 0% ${r.zeroed} reintegros de ejemplo (Neto = Góndola hasta cargar los reales).`);
+      break;
+    }
+    case "hogar": {
+      const people = getFlag(args, "--personas");
+      const frequency = getFlag(args, "--frecuencia");
+      const days = getFlag(args, "--dias");
+      if (!people && !frequency && !days) {
+        console.error('Uso: onboarding set hogar --personas 3 --frecuencia <semanal|quincenal|mensual> --dias "sabado"');
+        process.exit(1);
+      }
+      onboarding.setHousehold(mp, { people, frequency, days });
+      break;
+    }
+    case "dieta":
+      if (!value) {
+        console.error('Uso: onboarding set dieta "sin tacc, sin lactosa" | "ninguna"');
+        process.exit(1);
+      }
+      onboarding.setDietary(mp, value);
+      if (mp.user_profile.dietary_restrictions.length) {
+        warnings.push("Al cotizar, priorizá variantes compatibles y guardá exclusiones por producto con 'prefer --exclude'.");
+      }
+      break;
+    case "umbrales": {
+      const marginal = getFlag(args, "--marginal");
+      const significant = getFlag(args, "--significativo");
+      const shipping = getFlag(args, "--envio");
+      if (!marginal && !significant && !shipping) {
+        console.error("Uso: onboarding set umbrales --marginal 5000 --significativo 10000 --envio 3500");
+        process.exit(1);
+      }
+      onboarding.setThresholds(mp, { marginal, significant, shipping });
+      break;
+    }
+    case "gmail": {
+      const account = getFlag(args, "--cuenta") || value;
+      if (!account) {
+        console.error('Uso: onboarding set gmail --cuenta "<tu_cuenta@gmail.com>"   (o: onboarding skip gmail)');
+        process.exit(1);
+      }
+      onboarding.setGmail(mp, account);
+      break;
+    }
+  }
+
+  onboarding.markSection(mp, section, keepPending ? "pending" : "confirmed");
+  saveMediosPago(mp);
+  if (keepPending) {
+    console.log(`📝 ${section}: guardado parcial (sigue pendiente, falta un dato): ${onboarding.summarizeSection(section, mp)}`);
+    for (const q of missingQuestions) console.log(`   ❓ ${q}`);
+  } else {
+    console.log(`✅ ${section}: ${onboarding.summarizeSection(section, mp)}`);
+  }
+  for (const w of warnings) console.log(`   ⚠️ ${w}`);
+  const st = onboarding.onboardingStatus(mp);
+  console.log(st.complete ? "🎉 Perfil completo." : `🧭 Perfil ${st.progress}. Próxima pendiente: ${st.next[0].id} → node scripts/super_cli.mjs onboarding --next`);
+}
+
+const CLI_CMD = "node scripts/super_cli.mjs";
+export const USAGE = [
+  "Uso: node scripts/super_cli.mjs <comando> [opciones]",
+  "",
+  "Primeros pasos:",
+  `  ${CLI_CMD} setup                                  Inicializa context/ y logs/ desde las plantillas .example`,
+  `  ${CLI_CMD} onboarding [--next|--json]             Estado del perfil y próximas preguntas (set|confirm|skip|reset <seccion>)`,
+  "",
+  "Comandos:",
+  `  ${CLI_CMD} compare [--file <lista.md>|--items "<a; b>"] [--stores coto,dia] [--vital] [--json] [--web]`,
+  `  ${CLI_CMD} search "<texto>" [--stores coto,dia] [--vital] [--limit 6] [--json]`,
+  `  ${CLI_CMD} ean <codigo> [--stores coto,dia] [--json]`,
+  `  ${CLI_CMD} list [--set "2x leche; 1x pan"]                Ver o reemplazar la lista activa`,
+  `  ${CLI_CMD} web [--port 3456]                          Panel web interactivo y carrito 1-clic`,
+  `  ${CLI_CMD} coto <status|cart|slots|pickup|set-pickup|validate|clear> [--json]`,
+  `  ${CLI_CMD} dias                                       Calendario semanal de promos`,
+  `  ${CLI_CMD} promos                                     Promos bancarias en vivo + folletos mayoristas`,
+  `  ${CLI_CMD} promo-card <super> [--pct 0.20] [--cap 8000] [--min 30000] [--label "<texto>"] [--condition "<texto>"]`,
+  `  ${CLI_CMD} promo-day <dia> --store <super> --title "<t>" --discount "<d>" --payment "<medio>" [--golden]`,
+  `  ${CLI_CMD} purchase --store <super> --items "2x leche @ 2.100 (sachet)" --total <gondola> --paid <neto> --payment "<medio>" --motive <reposicion|stockeo|mixto> --notes "<notas>"`,
+  `  ${CLI_CMD} consumption                                Perfil de consumo y alertas de reposición`,
+  `  ${CLI_CMD} drift                                      Variaciones lista cotizada vs compra real`,
+  `  ${CLI_CMD} history <ean|producto>                     Evolución histórica de precios`,
+  `  ${CLI_CMD} prefer <key> --policy <strict|flexible_brands|price_first> [--preferred "<marcas>"] [--exclude "<terminos>"]`,
+  `  ${CLI_CMD} learn <key> <ean> [--name "<nombre>"] [--aliases "<alias1,alias2>"]   (aliases del catálogo)`,
+  `  ${CLI_CMD} remember "<leccion>" [--store <super>] [--category <cat>] [--tags a,b] | --list | --prune <id>`,
+  `  ${CLI_CMD} prime [--budget 8000]                      Empaqueta contexto + lecciones`,
+  `  ${CLI_CMD} help                                       Muestra esta ayuda`,
+].join("\n");
+
+const KNOWN_SUBCOMMANDS = new Set([
+  "setup", "init", "onboarding", "perfil", "schedule", "dias", "semana", "calendario", "promo-card", "promo-day",
+  "search", "ean", "compare", "learn", "prefer", "remember", "prime", "purchase", "consumption", "history",
+  "promos", "drift", "list", "lista", "coto", "web", "ui", "help",
+]);
+
 async function main() {
-  ensureBootstrapContext();
+  const nodeMajor = parseInt(String(process.versions.node).split(".")[0], 10);
+  if (nodeMajor < 20) {
+    console.error(`❌ Changuito AI requiere Node.js >= 20 (tenés v${process.versions.node}). Instalá la LTS desde https://nodejs.org`);
+    process.exit(1);
+  }
   const argv = process.argv.slice(2);
   const sub = argv[0];
   const rest = argv.slice(1);
 
+  if (sub === undefined || sub === "help" || sub === "--help" || sub === "-h") {
+    console.log(USAGE);
+    return;
+  }
+  if (!KNOWN_SUBCOMMANDS.has(sub)) {
+    console.error(`❌ Comando desconocido: ${sub}\n`);
+    console.error(USAGE);
+    process.exit(2);
+  }
+
+  const createdAtBoot = ensureBootstrapContext();
+
   if (sub === "setup" || sub === "init") {
-    const created = ensureBootstrapContext();
+    const created = [...createdAtBoot, ...ensureBootstrapContext()];
     if (created.length > 0) {
       console.log(`✅ Perfil local inicializado: ${created.join(", ")}`);
     } else {
       console.log("✅ Tus archivos locales en context/ y logs/ ya existen (no se sobrescribió nada).");
     }
-    console.log("💡 Editá context/medios_pago.json y context/preferencias.md para configurar tu ciudad, CP y tarjetas.");
+    const st = onboarding.onboardingStatus(loadProfileWithOnboarding());
+    if (st.complete) {
+      console.log("✅ Perfil completo. Revisalo cuando quieras con: node scripts/super_cli.mjs onboarding");
+    } else {
+      console.log(`🧭 Perfil ${st.progress}: los valores de ${st.pending.join(", ")} son DE EJEMPLO.`);
+      console.log("   Pedile a tu agente \"configurá mi perfil de compras\" o corré: node scripts/super_cli.mjs onboarding --next");
+    }
+    return;
+  }
+
+  if (sub === "onboarding" || sub === "perfil") {
+    await runOnboardingCommand(rest);
     return;
   }
 
   if (sub === "schedule" || sub === "dias" || sub === "semana" || sub === "calendario") {
-    const mp = loadMediosPago();
+    printOnboardingNotice({ stdout: true });
+    const mp = loadProfileWithOnboarding();
+    const isExample = isSectionPending(mp, "ubicacion") || isSectionPending(mp, "promos");
     const cal = mp.weekly_calendar || {};
     const cityLabel = mp?.location?.city || "Argentina";
-    console.log(`\n=== 🗓️ Calendario Semanal de Promociones y Estrategia Multi-Día (${cityLabel}) ===\n`);
-    console.log("Organizado por día para planificar compras online y presenciales con tus medios de pago:\n");
+    console.log(`\n=== 🗓️ Calendario Semanal de Promociones y Estrategia Multi-Día (${cityLabel})${isExample ? " — EJEMPLO, sin confirmar" : ""} ===\n`);
+    console.log(
+      isExample
+        ? "Promos DE EJEMPLO de la plantilla (no son del usuario):\n"
+        : "Organizado por día para planificar compras online y presenciales con tus medios de pago:\n"
+    );
     for (const [dayKey, dayData] of Object.entries(cal)) {
-      const star = dayData.is_golden_day ? " 🌟 (DÍA ESTRELLA RECOMENDADO)" : "";
+      const star = dayData.is_golden_day && !isExample ? " 🌟 (DÍA ESTRELLA RECOMENDADO)" : "";
       console.log(`### 📅 ${dayData.day_name}${star}\n`);
       for (const h of dayData.highlights || []) {
         const chBadge = h.channel.includes("presencial") ? (h.channel.includes("online") ? "🌐 Online + 🏪 Presencial" : "🏪 Solo Presencial") : "🌐 Solo Online / App";
@@ -2047,25 +2454,44 @@ async function main() {
   if (sub === "promo-card") {
     const store = rest[0]?.toLowerCase();
     if (!store) {
-      console.error("Uso: node scripts/super_cli.mjs promo-card <coto|carrefour|dia|masonline|disco> --pct <0.20> --cap <8000> --label '<texto>' [--condition '<texto>']");
+      console.error("Uso: node scripts/super_cli.mjs promo-card <coto|carrefour|dia|masonline|disco|vital> [--pct <0.20|20>] [--cap <8000>] [--min <30000>] [--label '<texto>'] [--condition '<texto>']");
       process.exit(1);
     }
-    const mp = loadMediosPago();
+    const mp = loadProfileWithOnboarding();
     mp.theoretical_card_promos = mp.theoretical_card_promos || {};
-    const pctRaw = parseFloat(getFlag(rest, "--pct", "0"));
-    const cap = parseFloat(getFlag(rest, "--cap", "0"));
-    const label = getFlag(rest, "--label", "");
-    const cond = getFlag(rest, "--condition", "");
-    const pct = pctRaw > 1 ? pctRaw / 100 : pctRaw;
-    mp.theoretical_card_promos[store] = {
-      label: label || mp.theoretical_card_promos[store]?.label || `Promo ${Math.round(pct * 100)}%`,
-      best_pct: pct,
-      cap_ars: cap,
-      condition: cond || mp.theoretical_card_promos[store]?.condition || "",
-      last_updated_utc: new Date().toISOString(),
-    };
+    const allowedStores = new Set([...SEARCHABLE_STORES, ...Object.keys(STORE_NAMES), ...Object.keys(mp.theoretical_card_promos)]);
+    if (!allowedStores.has(store)) {
+      console.error(`❌ Supermercado desconocido '${store}'. Opciones: ${[...allowedStores].join(", ")}`);
+      process.exit(1);
+    }
+    const prev = mp.theoretical_card_promos[store] || {};
+    const next = { ...prev, last_updated_utc: new Date().toISOString() };
+    const pctStr = getFlag(rest, "--pct");
+    if (pctStr !== null) {
+      const v = parseFloat(String(pctStr).replace(",", ".").replace("%", ""));
+      const pct = v >= 1 ? v / 100 : v;
+      if (!Number.isFinite(pct) || pct <= 0 || pct > 1) {
+        console.error(`❌ --pct inválido '${pctStr}': usá una fracción (0.20) o un porcentaje (20), mayor a 0 y hasta 100.`);
+        process.exit(1);
+      }
+      next.best_pct = pct;
+    }
+    const capVal = parseArsAmount(getFlag(rest, "--cap"));
+    if (Number.isFinite(capVal)) next.cap_ars = capVal;
+    const minVal = parseArsAmount(getFlag(rest, "--min"));
+    if (Number.isFinite(minVal)) next.min_purchase_ars = minVal;
+    const label = getFlag(rest, "--label");
+    const cond = getFlag(rest, "--condition");
+    if (label) next.label = label;
+    else if (!next.label && Number.isFinite(next.best_pct)) next.label = `Promo ${Math.round(next.best_pct * 100)}%`;
+    if (cond) next.condition = cond;
+    mp.theoretical_card_promos[store] = next;
     saveMediosPago(mp);
-    console.log(`✅ Promoción teórica de tarjeta actualizada para '${store}': ${Math.round(pct * 100)}% (Tope: $${cap}). Label: "${mp.theoretical_card_promos[store].label}"`);
+    const pctTxt = Number.isFinite(next.best_pct) ? `${Math.round(next.best_pct * 100)}%` : "sin %";
+    const capTxt = next.cap_ars ? `$${fmtMoney(next.cap_ars)}` : "sin tope";
+    const minTxt = next.min_purchase_ars ? ` | Compra mín.: $${fmtMoney(next.min_purchase_ars)}` : "";
+    console.log(`✅ Promoción teórica de tarjeta actualizada para '${store}': ${pctTxt} (Tope: ${capTxt})${minTxt}. Label: "${next.label || ""}"`);
+    if (isSectionPending(mp, "promos")) console.log(PROMOS_PENDING_HINT);
     return;
   }
 
@@ -2075,7 +2501,7 @@ async function main() {
       console.error("Uso: node scripts/super_cli.mjs promo-day <lunes|martes|miercoles|jueves|viernes|sabado_domingo> --store <store> --title '<titulo>' --discount '<descuento>' --payment '<medio>' [--channel '<online_y_presencial|presencial|online>'] [--notes '<notas>'] [--golden]");
       process.exit(1);
     }
-    const mp = loadMediosPago();
+    const mp = loadProfileWithOnboarding();
     mp.weekly_calendar = mp.weekly_calendar || {};
     if (!mp.weekly_calendar[dayKey]) {
       mp.weekly_calendar[dayKey] = {
@@ -2111,6 +2537,7 @@ async function main() {
     mp.weekly_calendar[dayKey].highlights = hl;
     saveMediosPago(mp);
     console.log(`✅ Calendario semanal actualizado para '${dayKey}' (${store}): ${discount} (${payment}).`);
+    if (isSectionPending(mp, "promos")) console.log(PROMOS_PENDING_HINT);
     return;
   }
 
@@ -2118,7 +2545,7 @@ async function main() {
     const query = rest[0] || "";
     const storesStr = getFlag(rest, "--stores");
     const includeVital = hasFlag(rest, "--vital") || hasFlag(rest, "--mayorista") || hasFlag(rest, "--all");
-    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : hasFlag(rest, "--all") ? ALL_STORES : getActiveStores();
     const stores = includeVital && !baseStores.includes("vital") ? [...baseStores, "vital"] : baseStores;
     const limit = parseInt(getFlag(rest, "--limit", "6"), 10);
     const res = await searchAllStores({ query, stores, limit });
@@ -2170,7 +2597,7 @@ async function main() {
   if (sub === "compare") {
     const storesStr = getFlag(rest, "--stores");
     const includeVital = hasFlag(rest, "--vital") || hasFlag(rest, "--mayorista");
-    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : ALL_STORES;
+    const baseStores = storesStr ? storesStr.split(",").map((s) => s.trim()) : hasFlag(rest, "--all") ? ALL_STORES : getActiveStores();
     const stores = includeVital && !baseStores.includes("vital") ? [...baseStores, "vital"] : baseStores;
     const itemsStr = getFlag(rest, "--items");
     const fileStr = getFlag(rest, "--file", path.join(CONTEXT_DIR, "lista_actual.md"));
@@ -2192,6 +2619,7 @@ async function main() {
       process.exit(1);
     }
 
+    printOnboardingNotice({ stdout: !hasFlag(rest, "--json") });
     const report = await compareShoppingList(rawItems, stores, true);
     if (hasFlag(rest, "--json")) {
       console.log(JSON.stringify(report, null, 2));
@@ -2210,6 +2638,11 @@ async function main() {
   if (sub === "learn") {
     const key = rest[0];
     const ean = rest[1];
+    if (!key || key.startsWith("--") || !ean || !/^\d{8,14}(,\d{8,14})*$/.test(ean)) {
+      console.error('Uso: node scripts/super_cli.mjs learn <key> <ean>[,<ean2>] [--name "<nombre>"] [--query "<búsqueda>"] [--brands "<marcas>"] [--aliases "<alias1,alias2>"]');
+      console.error("   El EAN tiene que ser numérico de 8 a 14 dígitos (varios separados por coma, sin espacios).");
+      process.exit(1);
+    }
     const name = getFlag(rest, "--name", key);
     const query = getFlag(rest, "--query", name);
     const brandsStr = getFlag(rest, "--brands", "");
@@ -2244,6 +2677,13 @@ async function main() {
 
   if (sub === "prefer") {
     const key = rest[0];
+    const POLICIES = ["strict", "flexible_brands", "price_first"];
+    const policyArg = getFlag(rest, "--policy");
+    if (!key || key.startsWith("--") || (hasFlag(rest, "--policy") && !POLICIES.includes(policyArg))) {
+      console.error(`Uso: node scripts/super_cli.mjs prefer <key> --policy <${POLICIES.join("|")}> [--preferred "<marcas>"] [--acceptable "<marcas>"] [--exclude "<terminos>"] [--must-contain "<terminos>"] [--aliases "<aliases>"] [--notes "<nota>"]`);
+      if (hasFlag(rest, "--policy") && !POLICIES.includes(policyArg)) console.error(`   Política inválida: '${policyArg ?? ""}'.`);
+      process.exit(1);
+    }
     const catalog = loadCatalog();
     catalog.items = catalog.items || {};
     const entry = catalog.items[key] || {
@@ -2335,7 +2775,7 @@ async function main() {
     const listFile = getFlag(rest, "--file", path.join(CONTEXT_DIR, "lista_actual.md"));
     const budget = parseInt(getFlag(rest, "--budget", "8000"), 10);
     const catalog = loadCatalog();
-    const mp = loadMediosPago();
+    const mp = loadProfileWithOnboarding();
     const rawItems = [];
 
     if (fs.existsSync(listFile)) {
@@ -2354,7 +2794,7 @@ async function main() {
     }
 
     const lessonsPack = selectLessonsForBrief({
-      stores: ALL_STORES,
+      stores: getActiveStores(mp),
       queryTerms,
       maxLessons: 15,
       maxBytes: Math.floor(budget / 2),
@@ -2379,11 +2819,26 @@ async function main() {
       user_preferences_md: prefsSummary,
       owned_payment_methods: mp.owned_payment_methods || [],
       owned_memberships: mp.owned_memberships || [],
+      location: mp.location || {},
+      active_stores: getActiveStores(mp),
+      user_profile: mp.user_profile || {},
+      onboarding: (() => {
+        const st = onboarding.onboardingStatus(mp);
+        return {
+          complete: st.complete,
+          progress: st.progress,
+          blocking_pending: st.blocking_pending,
+          pending: st.pending,
+          next_questions: st.next.slice(0, 2).map((x) => ({ section: x.id, question: x.question, command: x.command })),
+          note: st.complete ? "" : "Las secciones pendientes contienen valores DE EJEMPLO de la plantilla, no del usuario.",
+        };
+      })(),
       consumption_profiles: consumptionProfiles,
       operational_lessons: lessonsPack,
     };
 
     atomicWriteJson(PRIMED_BRIEF_PATH, brief);
+    printOnboardingNotice();
     console.log(`✅ Context Pack generado en ${PRIMED_BRIEF_PATH}`);
     console.log(`   - Ítems en lista activa: ${resolved.length}`);
     console.log(`   - Perfiles de consumo habituales: ${Object.keys(consumptionProfiles).length}`);
@@ -2446,22 +2901,34 @@ async function main() {
     }
 
     const store = (getFlag(rest, "--store", "coto") || "coto").toLowerCase();
-    const mode = getFlag(rest, "--mode", null); // "reposicion" | "stockeo" | null
-    const reason = getFlag(rest, "--reason", "");
+    const userDate = getFlag(rest, "--date");
+    if (userDate && Number.isNaN(Date.parse(userDate))) {
+      console.error(`❌ Fecha inválida: ${userDate} (usá YYYY-MM-DD)`);
+      process.exit(1);
+    }
+    const VALID_MODES = ["reposicion", "stockeo", "mixto"];
+    const rawMode = getFlag(rest, "--motive") ?? getFlag(rest, "--motivo") ?? getFlag(rest, "--mode");
+    let mode = null; // "reposicion" | "stockeo" | "mixto" | null
+    if (rawMode) {
+      const m = String(rawMode).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+      if (VALID_MODES.includes(m)) mode = m;
+      else console.error(`⚠️ Motivo inválido '${rawMode}' (usá ${VALID_MODES.join("|")}); lo dejo sin motivo.`);
+    }
+    const reason = getFlag(rest, "--notes") ?? getFlag(rest, "--notas") ?? getFlag(rest, "--reason") ?? "";
     const payment = getFlag(rest, "--payment", "");
-    const totalTicket = getFlag(rest, "--total", null);
-    const netTicket = getFlag(rest, "--net", null);
+    const finiteOrNull = (v) => (Number.isFinite(v) ? v : null);
+    const totalTicket = finiteOrNull(parseArsAmount(getFlag(rest, "--total")));
+    const netTicket = finiteOrNull(parseArsAmount(getFlag(rest, "--paid") ?? getFlag(rest, "--net")));
     const singleItem = getFlag(rest, "--item");
     const multiItems = getFlag(rest, "--items");
-    const userDate = getFlag(rest, "--date");
     const nowIso = userDate ? new Date(userDate).toISOString() : new Date().toISOString();
     const nowUtc = nowIso.replace(/\.\d{3}Z$/, " UTC").replace("T", " ");
 
     const rawPurchaseEntries = [];
     if (singleItem) {
       const q = parseInt(getFlag(rest, "--qty", "1"), 10) || 1;
-      const p = parseFloat(String(getFlag(rest, "--price", "0")).replace(",", ".")) || 0;
-      rawPurchaseEntries.push({ rawName: singleItem, qty: q, unitPrice: p, itemMode: mode, itemReason: reason });
+      const p = parseArsAmount(getFlag(rest, "--price"));
+      rawPurchaseEntries.push({ rawName: singleItem, qty: q, unitPrice: p, itemMode: mode, itemReason: reason, presentation: null, rawText: singleItem });
     }
     if (multiItems) {
       const parts = multiItems.split(/;|\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -2484,14 +2951,29 @@ async function main() {
           }
           text = text.replace(noteMatch[0], "").trim();
         }
-        let unitPrice = 0;
-        const priceMatch = text.match(/(?:@|\$)\s*(\d+(?:[.,]\d+)?)\s*$/);
+        // Presentación al final: "2x leche @ 2100 (sachet)" -> presentation = "sachet"
+        let presentation = null;
+        const presMatch = text.match(/\(([^)]*)\)\s*$/);
+        if (presMatch) {
+          presentation = presMatch[1].trim() || null;
+          text = text.slice(0, presMatch.index).trim();
+          if (presentation && !itemReason) itemReason = `Presentación: ${presentation}`;
+        }
+        let unitPrice = NaN;
+        const priceMatch = text.match(/(?:@\s*\$?|\$)\s*([\d.,]+)\s*$/);
         if (priceMatch) {
-          unitPrice = parseFloat(priceMatch[1].replace(",", "."));
+          unitPrice = parseArsAmount(priceMatch[1]);
           text = text.slice(0, priceMatch.index).trim();
         }
         const [qty, cleanName] = parseLineQty(text);
-        rawPurchaseEntries.push({ rawName: cleanName, qty, unitPrice, itemMode, itemReason });
+        rawPurchaseEntries.push({ rawName: cleanName, qty, unitPrice, itemMode, itemReason, presentation, rawText: part });
+      }
+    }
+
+    for (const it of rawPurchaseEntries) {
+      if (!Number.isFinite(it.unitPrice) || it.unitPrice <= 0) {
+        console.error(`⚠️ No pude leer el precio de '${it.rawText}'`);
+        it.unitPrice = 0;
       }
     }
 
@@ -2589,9 +3071,10 @@ async function main() {
         subtotal,
         mode: itemObj.itemMode || null,
         reason: itemObj.itemReason || "",
+        presentation: itemObj.presentation || null,
         payment: payment || "",
-        total_ticket_ars: totalTicket ? parseFloat(totalTicket) : null,
-        net_ticket_ars: netTicket ? parseFloat(netTicket) : null,
+        total_ticket_ars: totalTicket,
+        net_ticket_ars: netTicket,
         quoted_unit_price: quotedProd ? quotedProd.price : null,
         quoted_at_utc: quotedProd ? quotedAtUtc : null,
         drift_delta_ars: driftDiff,
@@ -2637,7 +3120,8 @@ async function main() {
           last_purchased_utc: nowUtc,
           last_store: store,
           last_qty: itemObj.qty,
-          last_unit_price: itemObj.unitPrice,
+          // Un precio ilegible (0) no pisa el último precio real conocido.
+          last_unit_price: itemObj.unitPrice > 0 ? itemObj.unitPrice : prevProfile.last_unit_price ?? null,
           last_price_delta_pct: deltaPct,
           last_mode: itemObj.itemMode || prevProfile.last_mode || null,
           last_reason: itemObj.itemReason || prevProfile.last_reason || "",
@@ -2670,7 +3154,7 @@ async function main() {
     }
 
     saveCatalog(catalog);
-    console.log(`\n💰 **Subtotal ítems registrados:** $${fmtMoney(sumSubtotal, 2)}` + (totalTicket ? ` | **Total Ticket:** $${fmtMoney(parseFloat(totalTicket), 2)}` : "") + (netTicket ? ` | **Neto Final c/Reintegro:** $${fmtMoney(parseFloat(netTicket), 2)}` : ""));
+    console.log(`\n💰 **Subtotal ítems registrados:** $${fmtMoney(sumSubtotal, 2)}` + (totalTicket !== null ? ` | **Total Ticket:** $${fmtMoney(totalTicket, 2)}` : "") + (netTicket !== null ? ` | **Neto Final c/Reintegro:** $${fmtMoney(netTicket, 2)}` : ""));
 
     if (driftPatternsDetected.length > 0) {
       console.log("\n### 🔍 Detección de Patrones de Precios (Lista Cotizada vs. Compra Real)\n");
@@ -2750,7 +3234,7 @@ async function main() {
             .join(" — ");
           const hLower = cleanHeader.toLowerCase();
           const isAllMethods = hLower.includes("todos los medios de pago");
-          if ((myKeywords.some((k) => hLower.includes(k)) || isAllMethods) && isPromoAllowed(cleanHeader)) {
+          if ((myKeywords.some((k) => hLower.includes(k)) || isAllMethods) && isPromoAllowed(cleanHeader, mp)) {
             const legalFirstLine = legalPart
               .trim()
               .split(/\r?\n/)
@@ -3041,14 +3525,21 @@ async function main() {
     return;
   }
 
-  console.log(
-    "Uso: node scripts/super_cli.mjs <search|ean|compare|coto|web|dias|promo-card|promo-day|prefer|learn|remember|prime|history|promos|purchase|consumption|drift|list> [opciones]"
-  );
+  console.log(USAGE);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isEntryPoint = (() => {
+  try {
+    return !!process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(path.resolve(process.argv[1]))).href;
+  } catch {
+    return false;
+  }
+})();
+
+if (isEntryPoint) {
   main().catch((err) => {
-    console.error(err);
+    console.error(`❌ ${err?.message || err}`);
+    if (process.env.DEBUG && err?.stack) console.error(err.stack);
     process.exit(1);
   });
 }

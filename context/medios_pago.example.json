@@ -1,5 +1,26 @@
 {
-  "description": "Plantilla de medios de pago, bancos, billeteras, ubicación y promociones activas del usuario. Al correr 'npm run setup' o cualquier comando del CLI se copia automáticamente a context/medios_pago.json (ignorado por Git) para que lo adaptes a tu ciudad y tarjetas.",
+  "description": "Plantilla del perfil del usuario: medios de pago, membresías, ubicación, súpers que usa y promos. 'npm run setup' la copia a context/medios_pago.json (ignorado por Git). TODOS los valores son DE EJEMPLO hasta que cada sección del bloque 'onboarding' pase a 'confirmed' (node scripts/super_cli.mjs onboarding).",
+  "onboarding": {
+    "schema_version": 1,
+    "note": "Estado del bootstrap progresivo. 'pending' = el valor de esa sección es de ejemplo. Lo actualizan los agentes con 'node scripts/super_cli.mjs onboarding set|confirm|skip <seccion>'.",
+    "sections": {
+      "ubicacion": { "status": "pending" },
+      "supermercados": { "status": "pending" },
+      "medios_pago": { "status": "pending" },
+      "membresias": { "status": "pending" },
+      "promos": { "status": "pending" },
+      "hogar": { "status": "pending" },
+      "dieta": { "status": "pending" },
+      "umbrales": { "status": "pending" },
+      "gmail": { "status": "pending" }
+    }
+  },
+  "user_profile": {
+    "household": { "people": null, "frequency": null, "preferred_days": [] },
+    "dietary_restrictions": null,
+    "wholesale_stores": [],
+    "other_stores": []
+  },
   "owned_payment_methods": [
     {
       "id": "modo_bancos",

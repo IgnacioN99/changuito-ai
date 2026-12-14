@@ -1,12 +1,31 @@
 {
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Edit(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.production)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Edit|Write",
+        "matcher": "Bash|Read|Edit|MultiEdit|Write|Grep|Glob|NotebookEdit",
         "hooks": [
           {
             "type": "command",
-            "command": "node scripts/hooks/pre_super_guard.mjs"
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/hooks/pre_super_guard.mjs\""
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/super_cli.mjs\" onboarding --hook"
           }
         ]
       }
